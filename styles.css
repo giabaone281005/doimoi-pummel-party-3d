@@ -592,25 +592,30 @@ kbd {
 
 .touch-actions {
   display: grid;
-  grid-template-columns: repeat(2, 70px);
+  grid-template-columns: repeat(2, 72px);
   gap: 6px;
 }
 
 .act-btn {
-  height: 50px;
+  height: 48px;
   border-radius: 15px;
   border: 1.5px solid rgba(255, 255, 255, 0.28);
   background: rgba(15, 28, 56, 0.82);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   font-weight: 800;
   cursor: pointer;
   touch-action: none;
 }
 
+.act-shoot {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.9), rgba(217, 119, 6, 0.92));
+  border-color: #fde68a;
+  color: #111827;
+}
+
 .act-jump {
-  grid-column: span 2;
   background: linear-gradient(135deg, rgba(200, 16, 46, 0.9), rgba(159, 13, 36, 0.9));
   border-color: var(--gold);
 }
@@ -682,7 +687,25 @@ kbd {
 .lobby-desc {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
+}
+
+.lobby-minigames-list {
+  margin: 0;
+  padding: 10px 14px 10px 28px;
+  text-align: left;
+  background: rgba(7, 15, 32, 0.65);
+  border: 1px solid var(--border-glass);
+  border-radius: 14px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lobby-minigames-list strong {
+  color: var(--gold-bright);
 }
 
 .lobby-form {

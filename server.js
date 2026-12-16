@@ -381,7 +381,7 @@ function handleClientMessage(socket, clientState, msg) {
     case "minigame_score": {
       if (typeof msg.score === "number") p.score = msg.score;
       if (typeof msg.trophies === "number") p.trophies = msg.trophies;
-      if (typeof msg.alive === "boolean") p.alive = msg.alive;
+      p.alive = true; // Non-elimination mode: all players stay active
       broadcastRoom(
         room,
         {
@@ -389,7 +389,56 @@ function handleClientMessage(socket, clientState, msg) {
           id: p.id,
           score: p.score,
           trophies: p.trophies,
-          alive: p.alive
+          alive: true
+        },
+        p.id
+      );
+      break;
+    }
+
+    case "score_sync": {
+      if (typeof msg.score === "number") p.score = msg.score;
+      if (typeof msg.trophies === "number") p.trophies = msg.trophies;
+      p.alive = true;
+      broadcastRoom(
+        room,
+        {
+          type: "score_sync",
+          id: p.id,
+          score: p.score,
+          trophies: p.trophies,
+          alive: true
+        },
+        p.id
+      );
+      break;
+    }
+
+    case "shoot": {
+      broadcastRoom(
+        room,
+        {
+          type: "player_shoot",
+          id: p.id,
+          x: Number(msg.x) || p.x,
+          y: Number(msg.y) || p.y,
+          z: Number(msg.z) || p.z,
+          dx: Number(msg.dx) || 0,
+          dz: Number(msg.dz) || 1
+        },
+        p.id
+      );
+      break;
+    }
+
+    case "runner_lane": {
+      broadcastRoom(
+        room,
+        {
+          type: "player_runner_lane",
+          id: p.id,
+          lane: Number(msg.lane) || 0,
+          y: Number(msg.y) || 0
         },
         p.id
       );

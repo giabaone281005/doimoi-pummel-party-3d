@@ -20,7 +20,7 @@
       <div class="hud-group hud-left">
         <div id="hud-stage" class="hud-pill hud-stage">Giai đoạn 1/4 • Mini-game 1</div>
         <div id="hud-match-timer" class="hud-pill hud-match-timer">⏱ 15:00</div>
-        <div id="hud-alive" class="hud-pill hud-alive">👥 Sống sót: 35/35</div>
+        <div id="hud-alive" class="hud-pill hud-alive">👥 Đang chơi: 35/35</div>
       </div>
 
       <div class="hud-group hud-center">
@@ -87,13 +87,14 @@
 
   <!-- ==================== PC KEYBIND GUIDE ==================== -->
   <aside id="pc-keybinds" class="pc-keybinds" aria-label="Phím điều khiển PC">
-    <span class="kb-item"><kbd>WASD</kbd> / <kbd>↑↓←→</kbd> Di chuyển</span>
+    <span class="kb-item"><kbd>WASD</kbd>/<kbd>↑↓←→</kbd> Di chuyển</span>
     <span class="kb-item"><kbd>SPACE</kbd> Nhảy</span>
     <span class="kb-item"><kbd>SHIFT</kbd> Lướt</span>
     <span class="kb-item"><kbd>E</kbd> Đẩy</span>
-    <span class="kb-item"><kbd>R</kbd> Tung xúc xắc</span>
+    <span class="kb-item"><kbd>F</kbd>/<kbd>Click</kbd> Bắn súng</span>
+    <span class="kb-item"><kbd>R</kbd> Xúc xắc</span>
     <span class="kb-item"><kbd>Q</kbd> Vật phẩm</span>
-    <span class="kb-item"><kbd>1</kbd>–<kbd>4</kbd> Ô A/B/C/D</span>
+    <span class="kb-item"><kbd>1</kbd>–<kbd>4</kbd> Ô/Làn A/B/C/D</span>
   </aside>
 
   <!-- ==================== MOBILE TOUCH CONTROLS ==================== -->
@@ -119,6 +120,7 @@
     </div>
 
     <div class="touch-actions">
+      <button type="button" id="btn-shoot" class="act-btn act-shoot">🔫 Bắn</button>
       <button type="button" id="btn-bump" class="act-btn act-bump">💥 Đẩy</button>
       <button type="button" id="btn-dash" class="act-btn act-dash">⚡ Lướt</button>
       <button type="button" id="btn-jump" class="act-btn act-jump">⬆️ Nhảy</button>
@@ -128,12 +130,17 @@
   <!-- ==================== LOBBY OVERLAY ==================== -->
   <div id="lobby-overlay" class="overlay active" role="dialog" aria-modal="true" aria-labelledby="lobby-title">
     <div class="overlay-card lobby-card">
-      <div class="lobby-badge">★ PUMMEL PARTY 3D • BÀN CỜ &amp; MINI-GAME 35 NGƯỜI ★</div>
+      <div class="lobby-badge">★ PUMMEL PARTY 3D • KHÔNG LOẠI NGƯỜI CHƠI • 35 NGƯỜI ★</div>
       <h1 id="lobby-title" class="lobby-title">Hành Trình Đổi Mới<br><span>Đại Hội XII – XIII</span></h1>
       <p class="lobby-desc">
-        Tung xúc xắc trên bàn cờ 30 ô, săn Cúp 🏆 &amp; Vật phẩm 🎁, tranh tài ở các Mini-game
-        <strong>Đấu Trường Bệ Đáp Án</strong> và <strong>Săn Sao Tri Thức</strong>!
+        <strong>Không loại người chơi!</strong> Cả 35 bạn cùng chơi trọn vẹn Bàn cờ 30 ô &amp; 4 Mini-game khác nhau để tìm ra người <strong>nhiều điểm nhất</strong>:
       </p>
+      <ul class="lobby-minigames-list">
+        <li><strong>Mini-game 1:</strong> Đấu Trường Bục Đáp Án (A/B/C/D)</li>
+        <li><strong>Mini-game 2:</strong> Đấu Súng Tri Thức (Solo Shooter lấy điểm)</li>
+        <li><strong>Mini-game 3:</strong> Đường Chạy 4 Làn kiểu Subway Surfers (Rẽ làn đáp án A/B/C/D)</li>
+        <li><strong>Mini-game 4:</strong> Săn Sao &amp; Né Bom Kho Báu</li>
+      </ul>
 
       <div class="lobby-form">
         <div class="form-row-2">

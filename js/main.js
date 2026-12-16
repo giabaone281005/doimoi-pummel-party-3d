@@ -3,9 +3,10 @@
 
   var BOARD_TURN_SEC = 16;
   var QUIZ_WAVE_SEC = 16;
-  var STAR_RUSH_SEC = 18;
-  var FINAL_RING_SEC = 20;
-  var REVEAL_PAUSE_MS = 2800;
+  var SHOOTER_SEC = 24;
+  var RUNNER_SEC = 28;
+  var STAR_BOMB_SEC = 24;
+  var REVEAL_PAUSE_MS = 2600;
 
   var AudioCtx = global.AudioContext || global.webkitAudioContext;
   var audioCtx = null;
@@ -38,9 +39,9 @@
     jump: function () { playTone(320, 0.14, 'sine', 0.13, 620); },
     dash: function () { playTone(520, 0.16, 'triangle', 0.12, 240); },
     bump: function () { playTone(160, 0.15, 'sawtooth', 0.13, 90); },
+    shoot: function () { playTone(760, 0.09, 'sawtooth', 0.1, 280); },
     dice: function () { playTone(440, 0.1, 'triangle', 0.12, 660); },
     star: function () { playTone(880, 0.12, 'sine', 0.12, 1180); },
-    elim: function () { playTone(360, 0.35, 'sawtooth', 0.12, 110); },
     tick: function () { playTone(880, 0.04, 'sine', 0.07, 740); },
     correct: function () {
       playTone(523.25, 0.12, 'triangle', 0.15);
@@ -77,12 +78,12 @@
   var matchTimerId = null;
   var phaseTimerId = null;
   var subIntervalId = null;
+  var subIntervalId2 = null;
   var phaseTimeoutId = null;
   var phaseSecondsLeft = 0;
 
   var localRolledThisTurn = false;
   var localDoubleDiceActive = false;
-  var spectatorCooldown = false;
   var questionCursor = 0;
 
   function applyControlMode(mode) {
@@ -118,16 +119,9 @@
   }
 
   function updateAliveHUD() {
-    var alive = engine.getAlivePlayers();
     var total = engine.players.length || 35;
     var el = $('hud-alive');
-    if (el) el.textContent = '👥 Sống sót: ' + alive.length + '/' + total;
-
-    var lp = engine.localPlayer;
-    var specBtn = $('btn-spectator-action');
-    if (specBtn) {
-      specBtn.classList.toggle('hidden', !gameActive || !lp || lp.alive);
-    }
+    if (el) el.textContent = '👥 Đang chơi: ' + total + '/' + total;
   }
 
   function updateBoardHUD() {
@@ -156,17 +150,24 @@
     var lb = $('mini-leaderboard');
     if (lb) {
       var ranked = engine.getRankedPlayers().slice(0, 5);
-      var html = '<div class="lb-title">Top 5 Dẫn Đầu</div>';
+      var html = '<div class="lb-title">Top 5 Điểm Cao Nhất</div>';
       for (var i = 0; i < ranked.length; i++) {
         var r = ranked[i];
         html +=
           '<div class="lb-row">' +
             '<span>' + (i + 1) + '. ' + r.name + (r.isLocal ? ' (Bạn)' : '') + '</span>' +
-            '<strong>🏆' + r.trophies + ' ⭐' + r.score + '</strong>' +
+            '<strong>⭐' + r.score + ' 🏆' + r.trophies + '</strong>' +
           '</div>';
       }
       lb.innerHTML = html;
     }
+  }
+
+  function clearPhaseTimers() {
+    clearInterval(phaseTimerId);
+    clearInterval(subIntervalId);
+    clearInterval(subIntervalId2);
+    clearTimeout(phaseTimeoutId);
   }
 
   function startMatch(playerName, remotePlayers) {
@@ -199,16 +200,17 @@
 
   function startStageBoardPhase() {
     if (!gameActive) return;
-    if (currentStageIdx >= 4 || engine.getAlivePlayers().length <= 1) {
+    if (currentStageIdx >= 4) {
       endMatch();
       return;
     }
 
+    clearPhaseTimers();
     var stageNames = [
-      'GĐ 1/4 • Mini-game 1',
-      'GĐ 2/4 • Mini-game 2',
-      'GĐ 3/4 • Mini-game 3',
-      'GĐ 4/4 • Chung Kết'
+      'GĐ 1/4 • Bục Đáp Án',
+      'GĐ 2/4 • Đấu Súng 3D',
+      'GĐ 3/4 • Đường Chạy 4 Làn',
+      'GĐ 4/4 • Mưa Bom & Sao'
     ];
     $('hud-stage').textContent = stageNames[currentStageIdx] || 'Đấu Trường';
     $('hud-phase-badge').textContent = '🎲 Bàn Cờ';
@@ -218,16 +220,14 @@
 
     localRolledThisTurn = false;
     localDoubleDiceActive = false;
-    $('btn-roll-dice').disabled = !engine.localPlayer || !engine.localPlayer.alive;
-    $('dice-result-banner').textContent = 'Nhấn Tung Xúc Xắc (R) để di chuyển trên bàn cờ 30 ô!';
+    $('btn-roll-dice').disabled = false;
+    $('dice-result-banner').textContent = 'Nhấn Tung Xúc Xắc (R) để đi trên bàn cờ 30 ô & tích điểm!';
 
     engine.enterBoardPhase();
     updateBoardHUD();
 
-    // Bots roll dice automatically with staggered timing
-    var alive = engine.getAlivePlayers();
-    for (var i = 0; i < alive.length; i++) {
-      var p = alive[i];
+    for (var i = 0; i < engine.players.length; i++) {
+      var p = engine.players[i];
       if (!p.isBot) continue;
       (function (bot) {
         setTimeout(function () {
@@ -239,11 +239,9 @@
     }
 
     startPhaseCountdown(BOARD_TURN_SEC, function () {
-      if (!localRolledThisTurn && engine.localPlayer && engine.localPlayer.alive) {
-        rollLocalDice();
-      }
+      if (!localRolledThisTurn) rollLocalDice();
       currentWave = 0;
-      setTimeout(launchStageMinigame, 900);
+      phaseTimeoutId = setTimeout(launchStageMinigame, 900);
     });
   }
 
@@ -257,28 +255,28 @@
 
     if (tileInfo.type === 'trophy') {
       player.trophies += 1;
-      player.score += 150;
-      msg += ' • +1 Cúp 🏆!';
+      player.score += 300;
+      msg += ' • +1 Cúp 🏆 & +300đ!';
     } else if (tileInfo.type === 'item') {
       var itemIds = ['double_dice', 'magnet', 'bomb', 'shield'];
       var picked = itemIds[Math.floor(Math.random() * itemIds.length)];
       if (player.items.length < 2) player.items.push(picked);
-      player.score += 60;
-      msg += ' • Nhận vật phẩm 🎁!';
+      player.score += 80;
+      msg += ' • Nhận vật phẩm 🎁 & +80đ!';
     } else if (tileInfo.type === 'boost') {
-      player.score += 120;
-      msg += ' • +120 điểm 🚀!';
+      player.score += 150;
+      msg += ' • +150 điểm 🚀!';
     } else if (tileInfo.type === 'trap') {
       if (player.shielded) {
         player.shielded = false;
         msg += ' • Khiên 🛡️ đỡ bẫy!';
       } else {
-        player.score = Math.max(0, player.score - 80);
-        msg += ' • -80 điểm ⚠️!';
+        player.score = Math.max(0, player.score - 60);
+        msg += ' • -60 điểm ⚠️!';
       }
     } else {
-      player.score += 80;
-      msg += ' • +80 điểm!';
+      player.score += 100;
+      msg += ' • +100 điểm!';
     }
 
     if (isLocal && $('dice-result-banner')) {
@@ -290,7 +288,7 @@
   function rollLocalDice() {
     if (localRolledThisTurn || engine.roundState !== 'board') return;
     var lp = engine.localPlayer;
-    if (!lp || !lp.alive) return;
+    if (!lp) return;
 
     localRolledThisTurn = true;
     $('btn-roll-dice').disabled = true;
@@ -306,21 +304,21 @@
 
   function useLocalItem(slotIndex) {
     var lp = engine.localPlayer;
-    if (!lp || !lp.alive || !lp.items[slotIndex]) return;
+    if (!lp || !lp.items[slotIndex]) return;
     var itemId = lp.items.splice(slotIndex, 1)[0];
 
     if (itemId === 'double_dice') {
       localDoubleDiceActive = true;
-      $('dice-result-banner').textContent = '🎲 Đã kích hoạt Xúc Xắc Đôi cho lượt tung!';
+      $('dice-result-banner').textContent = '🎲 Đã bật Xúc Xắc Đôi cho lượt tung!';
     } else if (itemId === 'shield') {
       lp.shielded = true;
-      $('dice-result-banner').textContent = '🛡️ Đã bật Khiên Bảo Vệ (đỡ 1 lần loại/bẫy)!';
+      $('dice-result-banner').textContent = '🛡️ Đã bật Khiên Bảo Vệ!';
     } else if (itemId === 'magnet') {
-      lp.score += 120;
-      $('dice-result-banner').textContent = '🧲 Nam Châm hút +120 điểm từ đối thủ!';
+      lp.score += 150;
+      $('dice-result-banner').textContent = '🧲 Nam Châm hút +150 điểm!';
     } else if (itemId === 'bomb') {
-      lp.score += 100;
-      $('dice-result-banner').textContent = '💣 Đặt Bom phá rối đối thủ (+100 điểm)!';
+      lp.score += 120;
+      $('dice-result-banner').textContent = '💣 Đặt Bom phá rối (+120 điểm)!';
     }
     sfx.correct();
     updateBoardHUD();
@@ -343,56 +341,43 @@
 
   function launchStageMinigame() {
     if (!gameActive) return;
+    clearPhaseTimers();
     $('hud-board-controls').classList.add('hidden');
-    clearInterval(subIntervalId);
 
     if (currentStageIdx === 0) {
-      runQuizMinigameWave(false, 24);
+      runMinigame1PlatformQuiz();
     } else if (currentStageIdx === 1) {
-      runStarRushMinigame(16);
+      runMinigame2Shooter();
     } else if (currentStageIdx === 2) {
-      runQuizMinigameWave(true, 8);
+      runMinigame3Runner();
     } else {
-      runFinalRingMinigame();
+      runMinigame4StarsAndBombs();
     }
   }
 
-  function runQuizMinigameWave(withBombs, targetSurvivors) {
+  /* ---- MINI-GAME 1: ĐẤU TRƯỜNG BỤC ĐÁP ÁN ---- */
+  function runMinigame1PlatformQuiz() {
     var q = getNextQuestion();
     $('hud-question').classList.remove('hidden');
-    $('hud-phase-badge').textContent = withBombs
-      ? '💣 Mưa Bom'
-      : '❓ Bệ Đáp Án';
-
+    $('hud-phase-badge').textContent = '❓ Bục Đáp Án';
     showQuestionUI(q);
     engine.enterQuizMinigame(Number(q.answer));
 
-    if (withBombs) {
-      engine.spawnBombs(4);
-      subIntervalId = setInterval(function () {
-        if (gameActive && engine.roundState === 'quiz') {
-          engine.spawnBombs(3);
-        }
-      }, 4500);
-    }
-
     startPhaseCountdown(QUIZ_WAVE_SEC, function () {
-      clearInterval(subIntervalId);
       revealQuestionUI(q);
       engine.revealAnswer(Number(q.answer));
       sfx.correct();
 
-      var survivors = engine.getMinigameSurvivors();
-      for (var i = 0; i < survivors.length; i++) {
-        survivors[i].score += 200;
+      var winners = engine.getQuizCorrectPlayers();
+      for (var i = 0; i < winners.length; i++) {
+        winners[i].score += 250;
       }
 
       phaseTimeoutId = setTimeout(function () {
         currentWave++;
         if (currentWave < wavesPerStage) {
-          runQuizMinigameWave(withBombs, targetSurvivors);
+          runMinigame1PlatformQuiz();
         } else {
-          filterSurvivorsTo(targetSurvivors);
           currentStageIdx++;
           startStageBoardPhase();
         }
@@ -400,81 +385,74 @@
     });
   }
 
-  function runStarRushMinigame(targetSurvivors) {
+  /* ---- MINI-GAME 2: ĐẤU SÚNG TRI THỨC (SOLO SHOOTER) ---- */
+  function runMinigame2Shooter() {
     $('hud-question').classList.add('hidden');
-    $('hud-phase-badge').textContent = '⭐ Săn Sao';
-    engine.enterStarRushMinigame();
+    $('hud-phase-badge').textContent = '🔫 Đấu Súng 3D';
+    engine.enterShooterMinigame();
 
-    startPhaseCountdown(STAR_RUSH_SEC, function () {
-      var ranked = engine.getRankedPlayers();
-      if (ranked[0]) ranked[0].trophies += 1;
+    startPhaseCountdown(SHOOTER_SEC, function () {
       sfx.correct();
-      filterSurvivorsTo(targetSurvivors);
       currentStageIdx++;
       startStageBoardPhase();
     });
   }
 
-  function runFinalRingMinigame() {
-    var q = getNextQuestion();
+  /* ---- MINI-GAME 3: ĐƯỜNG CHẠY 4 LÀN KIỂU SUBWAY SURFERS ---- */
+  function runMinigame3Runner() {
     $('hud-question').classList.remove('hidden');
-    $('hud-phase-badge').textContent = '🔥 Vòng Bo';
-    showQuestionUI(q);
-    engine.enterQuizMinigame(Number(q.answer));
+    $('hud-phase-badge').textContent = '🏃 Đường Chạy 4 Làn';
+    engine.enterRunnerMinigame();
 
-    var ringRadius = 17.5;
-    engine.setSafeRingRadius(ringRadius);
+    var currentGateQ = getNextQuestion();
+    showQuestionUI(currentGateQ);
+    engine.spawnRunnerGate(Number(currentGateQ.answer));
+
+    // Obstacles every 1.7s
     subIntervalId = setInterval(function () {
-      if (!gameActive) return;
-      ringRadius = Math.max(5.0, ringRadius - 0.65);
-      engine.setSafeRingRadius(ringRadius);
-    }, 1000);
-
-    startPhaseCountdown(FINAL_RING_SEC, function () {
-      clearInterval(subIntervalId);
-      revealQuestionUI(q);
-      engine.revealAnswer(Number(q.answer));
-      sfx.correct();
-
-      var survivors = engine.getMinigameSurvivors();
-      for (var i = 0; i < survivors.length; i++) {
-        survivors[i].score += 300;
-        survivors[i].trophies += 1;
+      if (gameActive && engine.roundState === 'runner') {
+        engine.spawnRunnerObstacle();
       }
+    }, 1700);
 
-      phaseTimeoutId = setTimeout(function () {
-        filterSurvivorsTo(1);
-        endMatch();
-      }, REVEAL_PAUSE_MS);
+    // New Answer Gate every 9.5s
+    subIntervalId2 = setInterval(function () {
+      if (gameActive && engine.roundState === 'runner') {
+        currentGateQ = getNextQuestion();
+        showQuestionUI(currentGateQ);
+        engine.spawnRunnerGate(Number(currentGateQ.answer));
+      }
+    }, 9500);
+
+    startPhaseCountdown(RUNNER_SEC, function () {
+      clearInterval(subIntervalId);
+      clearInterval(subIntervalId2);
+      engine.setRunnerMode(false);
+      sfx.correct();
+      currentStageIdx++;
+      startStageBoardPhase();
     });
   }
 
-  function filterSurvivorsTo(targetCount) {
-    var alive = engine.getAlivePlayers();
-    if (alive.length <= targetCount) {
-      updateAliveHUD();
-      return;
-    }
+  /* ---- MINI-GAME 4: MƯA BOM & SĂN SAO KHO BÁU ---- */
+  function runMinigame4StarsAndBombs() {
+    $('hud-question').classList.add('hidden');
+    $('hud-phase-badge').textContent = '💣 Mưa Bom & Sao';
+    engine.enterStarRushMinigame();
+    engine.spawnBombs(4);
 
-    // Sort alive players by Trophies -> Score (and surviving current minigame first)
-    alive.sort(function (a, b) {
-      if (a.knockedOut !== b.knockedOut) return a.knockedOut ? 1 : -1;
-      if (b.trophies !== a.trophies) return b.trophies - a.trophies;
-      return b.score - a.score;
-    });
-
-    for (var i = targetCount; i < alive.length; i++) {
-      var p = alive[i];
-      if (p.shielded) {
-        p.shielded = false;
-        continue;
+    subIntervalId = setInterval(function () {
+      if (gameActive && engine.roundState === 'starrush') {
+        engine.spawnBombs(4);
       }
-      p.alive = false;
-      p.mesh.visible = false;
-      if (p.isLocal) sfx.elim();
-    }
+    }, 4200);
 
-    updateAliveHUD();
+    startPhaseCountdown(STAR_BOMB_SEC, function () {
+      clearInterval(subIntervalId);
+      sfx.correct();
+      currentStageIdx++;
+      endMatch();
+    });
   }
 
   function showQuestionUI(q) {
@@ -525,9 +503,8 @@
   function endMatch() {
     gameActive = false;
     clearInterval(matchTimerId);
-    clearInterval(phaseTimerId);
-    clearInterval(subIntervalId);
-    clearTimeout(phaseTimeoutId);
+    clearPhaseTimers();
+    engine.setRunnerMode(false);
     sfx.fanfare();
 
     var ranked = engine.getRankedPlayers();
@@ -543,13 +520,18 @@
         html +=
           '<div class="podium-row' + (i === 0 ? ' top-1' : '') + '">' +
             '<span>' + medals[i] + ' ' + p.name + (p.isLocal ? ' (Bạn)' : '') + '</span>' +
-            '<strong>🏆 ' + p.trophies + ' Cúp • ⭐ ' + p.score + 'đ</strong>' +
+            '<strong>⭐ ' + p.score + 'đ • 🏆 ' + p.trophies + ' Cúp</strong>' +
           '</div>';
       }
       podium.innerHTML = html;
     }
 
     $('victory-overlay').classList.add('active');
+  }
+
+  function fireLocalShot() {
+    if (!gameActive || !engine) return;
+    if (engine.triggerShoot()) sfx.shoot();
   }
 
   function bindKeyboard() {
@@ -570,6 +552,8 @@
         if (engine.triggerDash()) sfx.dash();
       } else if (k === 'e') {
         if (engine.triggerBump()) sfx.bump();
+      } else if (k === 'f') {
+        fireLocalShot();
       } else if (k === 'r') {
         rollLocalDice();
       } else if (k === 'q') {
@@ -612,6 +596,7 @@
     bindTouchButton('btn-jump', function () { if (engine.triggerJump()) sfx.jump(); });
     bindTouchButton('btn-dash', function () { if (engine.triggerDash()) sfx.dash(); });
     bindTouchButton('btn-bump', function () { if (engine.triggerBump()) sfx.bump(); });
+    bindTouchButton('btn-shoot', fireLocalShot);
     bindTouchButton('btn-mobile-roll', rollLocalDice);
     bindTouchButton('btn-mobile-item', function () { useLocalItem(0); });
 
@@ -636,13 +621,26 @@
       onStarCollected: function (player) {
         if (player.isLocal) sfx.star();
       },
+      onRunnerGateResult: function (isCorrect) {
+        if (isCorrect) {
+          sfx.correct();
+          $('q-feedback').textContent = '✓ Chính xác! +300 điểm!';
+        } else {
+          $('q-feedback').textContent = '✗ Sai làn rồi! Tiếp tục chạy!';
+        }
+      },
       onFpsUpdate: function (fps, target) {
         var el = $('hud-fps');
         if (el) el.textContent = fps + ' FPS (' + (target === 'auto' ? 'Auto' : target) + ')';
       }
     });
 
-    // Auto-fill room code if ?room=XXXX in URL
+    canvas.addEventListener('pointerdown', function () {
+      if (gameActive && engine.roundState === 'shooter') {
+        fireLocalShot();
+      }
+    });
+
     if (global.GameNet) {
       var initialRoom = global.GameNet.getInitialRoomCode();
       if (initialRoom && $('input-room-code')) {
@@ -676,18 +674,6 @@
     $('btn-roll-dice').addEventListener('click', rollLocalDice);
     $('btn-item-0').addEventListener('click', function () { useLocalItem(0); });
     $('btn-item-1').addEventListener('click', function () { useLocalItem(1); });
-
-    $('btn-spectator-action').addEventListener('click', function () {
-      if (spectatorCooldown) return;
-      spectatorCooldown = true;
-      engine.triggerSpectatorCheer();
-      sfx.star();
-      $('btn-spectator-action').disabled = true;
-      setTimeout(function () {
-        spectatorCooldown = false;
-        if ($('btn-spectator-action')) $('btn-spectator-action').disabled = false;
-      }, 3000);
-    });
 
     $('btn-copy-invite').addEventListener('click', function () {
       if (!global.GameNet) return;
@@ -755,9 +741,8 @@
     $('btn-restart-br').addEventListener('click', function () {
       gameActive = false;
       clearInterval(matchTimerId);
-      clearInterval(phaseTimerId);
-      clearInterval(subIntervalId);
-      clearTimeout(phaseTimeoutId);
+      clearPhaseTimers();
+      engine.setRunnerMode(false);
       $('victory-overlay').classList.remove('active');
       $('lobby-overlay').classList.add('active');
     });
