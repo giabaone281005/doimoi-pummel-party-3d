@@ -9,23 +9,23 @@
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body data-scene="lobby">
   <!-- Fullscreen 3D Viewport -->
   <canvas id="game-canvas"></canvas>
 
   <!-- ==================== NON-OVERLAPPING TOP HUD STACK ==================== -->
   <div class="hud-stack">
-    <!-- TOP HUD -->
+    <!-- MINIMAL TOP HUD -->
     <header id="hud-top" class="hud-top" aria-label="Thông tin trận đấu">
       <div class="hud-group hud-left">
-        <div id="hud-stage" class="hud-pill hud-stage">Giai đoạn 1/4 • Mini-game 1</div>
+        <div id="hud-stage" class="hud-pill hud-stage">GĐ 1/4 • Bàn Cờ</div>
         <div id="hud-match-timer" class="hud-pill hud-match-timer">⏱ 15:00</div>
-        <div id="hud-alive" class="hud-pill hud-alive">👥 Đang chơi: 35/35</div>
+        <div id="hud-my-score" class="hud-pill hud-my-score">🏅 Hạng #1 • ⭐ 0đ</div>
       </div>
 
       <div class="hud-group hud-center">
         <div id="hud-phase-badge" class="hud-pill hud-phase">🎲 Pha Bàn Cờ</div>
-        <div id="hud-timer" class="hud-timer" aria-live="polite">20s</div>
+        <div id="hud-timer" class="hud-timer" aria-live="polite">14s</div>
       </div>
 
       <div class="hud-group hud-right">
@@ -33,12 +33,24 @@
           <span id="hud-room-code-text">Phòng: ---</span>
           <button type="button" id="btn-copy-invite" class="btn-mini-copy" title="Sao chép link mời">📋 Mời</button>
         </div>
-        <div id="hud-fps" class="hud-pill hud-fps">-- FPS</div>
-        <button type="button" id="btn-toggle-controls" class="hud-btn" title="Chuyển chế độ điều khiển PC / Mobile">🎮 Điều khiển</button>
-        <button type="button" id="btn-toggle-fps" class="hud-btn" title="Chuyển giới hạn FPS (Auto / 60 / 144)">⚡ FPS</button>
-        <button type="button" id="btn-toggle-sound" class="hud-btn" title="Bật / tắt âm thanh">🔊</button>
+        <button type="button" id="btn-settings-menu" class="hud-btn-gear" aria-expanded="false" aria-controls="hud-settings-drawer" title="Cài đặt hiển thị &amp; âm thanh">⚙️</button>
       </div>
     </header>
+
+    <!-- SETTINGS POPOVER DRAWER -->
+    <div id="hud-settings-drawer" class="hud-settings-drawer hidden" role="region" aria-label="Cài đặt nhanh">
+      <div class="drawer-row">
+        <span class="drawer-label">Trạng thái</span>
+        <div id="hud-alive" class="hud-pill hud-alive">👥 Đang chơi: 35/35</div>
+      </div>
+      <div class="drawer-row">
+        <span class="drawer-label">Hiệu năng</span>
+        <div id="hud-fps" class="hud-pill hud-fps">-- FPS</div>
+      </div>
+      <button type="button" id="btn-toggle-controls" class="drawer-btn">🎮 Điều khiển: Tự động</button>
+      <button type="button" id="btn-toggle-fps" class="drawer-btn">⚡ Giới hạn FPS: Auto</button>
+      <button type="button" id="btn-toggle-sound" class="drawer-btn">🔊 Âm thanh: Bật</button>
+    </div>
 
     <!-- BOARD PHASE HUD -->
     <section id="hud-board-controls" class="hud-board-controls hidden" aria-label="Điều khiển bàn cờ">
@@ -46,7 +58,7 @@
         <div id="player-stats-pill" class="stats-pill">🏆 Cúp: 0 • ⭐ Điểm: 0 • Ô #1</div>
 
         <div class="board-action-row">
-          <button type="button" id="btn-roll-dice" class="btn btn-dice">
+          <button type="button" id="btn-roll-dice" class="btn btn-primary btn-dice">
             🎲 Tung Xúc Xắc (R)
           </button>
           <div id="item-bar" class="item-bar" aria-label="Túi vật phẩm">
@@ -68,36 +80,30 @@
       <div class="q-banner-card">
         <p id="q-text" class="q-text">Chuẩn bị bước vào thử thách...</p>
         <div class="q-options-row">
-          <div id="q-opt-0" class="q-opt-badge opt-a"><span class="opt-letter">A</span><span class="opt-label">Đáp án A</span></div>
-          <div id="q-opt-1" class="q-opt-badge opt-b"><span class="opt-letter">B</span><span class="opt-label">Đáp án B</span></div>
-          <div id="q-opt-2" class="q-opt-badge opt-c"><span class="opt-letter">C</span><span class="opt-label">Đáp án C</span></div>
-          <div id="q-opt-3" class="q-opt-badge opt-d"><span class="opt-letter">D</span><span class="opt-label">Đáp án D</span></div>
+          <button type="button" id="q-opt-0" class="q-opt-badge opt-a"><span class="opt-letter">A</span><span class="opt-label">Đáp án A</span></button>
+          <button type="button" id="q-opt-1" class="q-opt-badge opt-b"><span class="opt-letter">B</span><span class="opt-label">Đáp án B</span></button>
+          <button type="button" id="q-opt-2" class="q-opt-badge opt-c"><span class="opt-letter">C</span><span class="opt-label">Đáp án C</span></button>
+          <button type="button" id="q-opt-3" class="q-opt-badge opt-d"><span class="opt-letter">D</span><span class="opt-label">Đáp án D</span></button>
         </div>
         <div id="q-feedback" class="q-feedback"></div>
       </div>
     </section>
   </div>
 
-  <!-- ==================== SPECTATOR ACTION ==================== -->
-  <div class="spectator-bar">
-    <button type="button" id="btn-spectator-action" class="btn btn-spectator hidden">
-      👻 Cổ vũ / Thả sóng nhiễu
-    </button>
-  </div>
-
-  <!-- ==================== PC KEYBIND GUIDE ==================== -->
+  <!-- ==================== CONTEXT-AWARE PC KEYBIND GUIDE ==================== -->
   <aside id="pc-keybinds" class="pc-keybinds" aria-label="Phím điều khiển PC">
-    <span class="kb-item"><kbd>WASD</kbd>/<kbd>↑↓←→</kbd> Di chuyển</span>
-    <span class="kb-item"><kbd>SPACE</kbd> Nhảy</span>
-    <span class="kb-item"><kbd>SHIFT</kbd> Lướt</span>
-    <span class="kb-item"><kbd>E</kbd> Đẩy</span>
-    <span class="kb-item"><kbd>F</kbd>/<kbd>Click</kbd> Bắn súng</span>
-    <span class="kb-item"><kbd>R</kbd> Xúc xắc</span>
-    <span class="kb-item"><kbd>Q</kbd> Vật phẩm</span>
-    <span class="kb-item"><kbd>1</kbd>–<kbd>4</kbd> Ô/Làn A/B/C/D</span>
+    <span class="kb-item" data-for="board"><kbd>R</kbd> Tung xúc xắc</span>
+    <span class="kb-item" data-for="board"><kbd>Q</kbd> Dùng vật phẩm</span>
+    <span class="kb-item" data-for="board mg1_quiz mg3_runner mg4_stars"><kbd>1</kbd>–<kbd>4</kbd> Chọn / Ô A-D</span>
+    <span class="kb-item" data-for="mg1_quiz mg2_shooter mg4_stars"><kbd>WASD</kbd>/<kbd>↑↓←→</kbd> Di chuyển</span>
+    <span class="kb-item" data-for="mg3_runner"><kbd>A</kbd>/<kbd>D</kbd> hoặc <kbd>←</kbd>/<kbd>→</kbd> Đổi làn</span>
+    <span class="kb-item" data-for="mg1_quiz mg2_shooter mg3_runner mg4_stars"><kbd>SPACE</kbd> Nhảy</span>
+    <span class="kb-item" data-for="mg1_quiz mg2_shooter mg4_stars"><kbd>SHIFT</kbd> Lướt</span>
+    <span class="kb-item" data-for="mg1_quiz mg2_shooter mg4_stars"><kbd>E</kbd> Đẩy</span>
+    <span class="kb-item" data-for="mg2_shooter"><kbd>F</kbd>/<kbd>Click</kbd> Bắn laser</span>
   </aside>
 
-  <!-- ==================== MOBILE TOUCH CONTROLS ==================== -->
+  <!-- ==================== CONTEXT-AWARE MOBILE TOUCH CONTROLS ==================== -->
   <div id="mobile-controls" class="mobile-controls hidden" aria-label="Điều khiển cảm ứng">
     <div class="touch-dpad">
       <button type="button" id="btn-up" class="dpad-btn dpad-up" aria-label="Lên">▲</button>
@@ -108,10 +114,10 @@
 
     <div class="touch-mid-controls">
       <div class="touch-board-btns">
-        <button type="button" id="btn-mobile-roll" class="act-btn act-roll" aria-label="Tung xúc xắc">🎲</button>
-        <button type="button" id="btn-mobile-item" class="act-btn act-item" aria-label="Dùng vật phẩm">🎁</button>
+        <button type="button" id="btn-mobile-roll" class="act-btn act-roll" aria-label="Tung xúc xắc">🎲 Tung</button>
+        <button type="button" id="btn-mobile-item" class="act-btn act-item" aria-label="Dùng vật phẩm">🎁 Đồ</button>
       </div>
-      <div class="touch-quick-answers" aria-label="Chạy nhanh tới ô đáp án">
+      <div class="touch-quick-answers" aria-label="Chọn nhanh đáp án">
         <button type="button" id="btn-ans-0" class="ans-btn opt-a">A</button>
         <button type="button" id="btn-ans-1" class="ans-btn opt-b">B</button>
         <button type="button" id="btn-ans-2" class="ans-btn opt-c">C</button>
@@ -127,20 +133,14 @@
     </div>
   </div>
 
-  <!-- ==================== LOBBY OVERLAY ==================== -->
+  <!-- ==================== MINIMAL LOBBY OVERLAY ==================== -->
   <div id="lobby-overlay" class="overlay active" role="dialog" aria-modal="true" aria-labelledby="lobby-title">
     <div class="overlay-card lobby-card">
       <div class="lobby-badge">★ PUMMEL PARTY 3D • KHÔNG LOẠI NGƯỜI CHƠI • 35 NGƯỜI ★</div>
       <h1 id="lobby-title" class="lobby-title">Hành Trình Đổi Mới<br><span>Đại Hội XII – XIII</span></h1>
       <p class="lobby-desc">
-        <strong>Không loại người chơi!</strong> Cả 35 bạn cùng chơi trọn vẹn Bàn cờ 30 ô &amp; 4 Mini-game khác nhau để tìm ra người <strong>nhiều điểm nhất</strong>:
+        <strong>Không loại người chơi!</strong> Cả 35 bạn cùng chơi trọn vẹn Bàn cờ &amp; 4 Mini-game để giành điểm cao nhất.
       </p>
-      <ul class="lobby-minigames-list">
-        <li><strong>Mini-game 1:</strong> Đấu Trường Bục Đáp Án (A/B/C/D)</li>
-        <li><strong>Mini-game 2:</strong> Đấu Súng Tri Thức (Solo Shooter lấy điểm)</li>
-        <li><strong>Mini-game 3:</strong> Đường Chạy 4 Làn kiểu Subway Surfers (Rẽ làn đáp án A/B/C/D)</li>
-        <li><strong>Mini-game 4:</strong> Săn Sao &amp; Né Bom Kho Báu</li>
-      </ul>
 
       <div class="lobby-form">
         <div class="form-row-2">
@@ -154,58 +154,60 @@
           </div>
         </div>
 
-        <div class="form-row-3">
-          <div class="form-field">
-            <label for="select-duration">Thời lượng trận</label>
-            <select id="select-duration">
-              <option value="10">Nhanh ~10 phút (4 Giai đoạn • 1 lượt/chặng)</option>
-              <option value="15" selected>Chuẩn ~15 phút (4 Giai đoạn • 2 lượt/chặng)</option>
-              <option value="20">Đầy đủ ~20 phút (4 Giai đoạn • 3 lượt/chặng)</option>
-            </select>
-          </div>
-
-          <div class="form-field">
-            <label for="select-fps">Tốc độ khung hình</label>
-            <select id="select-fps">
-              <option value="auto" selected>Tự động (Native)</option>
-              <option value="60">60 FPS</option>
-              <option value="144">144 FPS</option>
-            </select>
-          </div>
-
-          <div class="form-field">
-            <label for="select-controls">Điều khiển</label>
-            <select id="select-controls">
-              <option value="auto" selected>Tự động (PC/Mobile)</option>
-              <option value="pc">PC (Bàn phím)</option>
-              <option value="mobile">Mobile (Cảm ứng)</option>
-            </select>
-          </div>
+        <div class="form-field">
+          <label for="select-duration">Thời lượng trận đấu</label>
+          <select id="select-duration">
+            <option value="10">Nhanh ~10 phút (4 Giai đoạn)</option>
+            <option value="15" selected>Chuẩn ~15 phút (6 Giai đoạn)</option>
+            <option value="20">Đầy đủ ~20 phút (8 Giai đoạn)</option>
+          </select>
         </div>
+
+        <details class="lobby-advanced">
+          <summary>⚙️ Tùy chọn hiển thị &amp; điều khiển (FPS / PC / Mobile)</summary>
+          <div class="form-row-2 advanced-grid">
+            <div class="form-field">
+              <label for="select-fps">Tốc độ khung hình</label>
+              <select id="select-fps">
+                <option value="auto" selected>Tự động (Native)</option>
+                <option value="60">60 FPS</option>
+                <option value="144">144 FPS</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="select-controls">Điều khiển</label>
+              <select id="select-controls">
+                <option value="auto" selected>Tự động (PC/Mobile)</option>
+                <option value="pc">PC (Bàn phím)</option>
+                <option value="mobile">Mobile (Cảm ứng)</option>
+              </select>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div id="online-roster-box" class="online-roster-box hidden"></div>
 
       <div class="lobby-actions">
+        <button type="button" id="btn-play-solo" class="btn btn-primary">
+          🚀 Chơi Thử Ngay (1 Người + 34 Bot)
+        </button>
+
         <div class="lobby-btn-row">
-          <button type="button" id="btn-host-online" class="btn btn-primary">
-            🌐 Tạo Phòng Online (35 Người)
+          <button type="button" id="btn-host-online" class="btn btn-secondary">
+            🌐 Tạo Phòng Online
           </button>
           <button type="button" id="btn-join-online" class="btn btn-secondary">
             🔗 Vào Phòng bằng Mã
           </button>
         </div>
 
-        <button type="button" id="btn-start-online-match" class="btn btn-gold hidden">
+        <button type="button" id="btn-start-online-match" class="btn btn-primary hidden">
           ▶ Bắt đầu Trận Online (Tự bù AI đủ 35 người)
-        </button>
-
-        <button type="button" id="btn-play-solo" class="btn btn-ghost-cta">
-          🚀 Chơi Thử Ngay (1 Người + 34 Bot)
         </button>
       </div>
 
-      <p id="connection-status" class="connection-status">Chọn Tạo Phòng Online để mời lớp qua link/mã phòng, hoặc Chơi Thử Ngay với 34 Bot.</p>
+      <p id="connection-status" class="connection-status">Sẵn sàng chơi ngay với 34 Bot hoặc tạo phòng Online 35 người.</p>
     </div>
   </div>
 
@@ -217,7 +219,7 @@
       <h1 id="victory-title" class="victory-title">Nhà Vô Địch: <span id="winner-name">---</span></h1>
 
       <div id="podium-list" class="podium-list">
-        <!-- js/main.js renders top rankings by Trophies -> Score -->
+        <!-- js/main.js renders top rankings by Score -> Trophies -->
       </div>
 
       <div class="lobby-actions">

@@ -1,12 +1,25 @@
 (function (global) {
   'use strict';
 
-  var BOARD_TURN_SEC = 16;
-  var QUIZ_WAVE_SEC = 16;
-  var SHOOTER_SEC = 24;
-  var RUNNER_SEC = 28;
-  var STAR_BOMB_SEC = 24;
-  var REVEAL_PAUSE_MS = 2600;
+  var BOARD_DICE_SEC = 14;
+  var BOARD_QUIZ_SEC = 11;
+  var QUIZ_WAVE_SEC = 14;
+  var REVEAL_PAUSE_MS = 2500;
+
+  var PACING_CONFIG = {
+    10: {
+      stages: ['mg1_quiz', 'mg2_shooter', 'mg3_runner', 'mg4_stars'],
+      quizWaves: 3, shooterSec: 48, runnerSec: 50, starBombSec: 48
+    },
+    15: {
+      stages: ['mg1_quiz', 'mg2_shooter', 'mg3_runner', 'mg4_stars', 'mg1_quiz', 'mg3_runner'],
+      quizWaves: 3, shooterSec: 54, runnerSec: 56, starBombSec: 54
+    },
+    20: {
+      stages: ['mg1_quiz', 'mg2_shooter', 'mg3_runner', 'mg4_stars', 'mg1_quiz', 'mg2_shooter', 'mg3_runner', 'mg4_stars'],
+      quizWaves: 4, shooterSec: 60, runnerSec: 63, starBombSec: 60
+    }
+  };
 
   var AudioCtx = global.AudioContext || global.webkitAudioContext;
   var audioCtx = null;
@@ -66,26 +79,106 @@
     return ('ontouchstart' in global) || (navigator.maxTouchPoints > 0);
   }
 
+  function mulberry32(a) {
+    return function () {
+      var t = a += 0x6D2B79F5;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function buildMatchDeck(seed) {
+    var rng = mulberry32(seed || Date.now());
+    var raw = (global.BR_QUESTIONS && global.BR_QUESTIONS.questions) || [];
+    var byStage = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+    for (var i = 0; i < raw.length; i++) {
+      var q = raw[i];
+      var sid = Number(q.stageId) || 1;
+      if (!byStage[sid]) byStage[sid] = [];
+      // Clone & shuffle options
+      var idxs = [0, 1, 2, 3];
+      for (var j = 3; j > 0; j--) {
+        var r = Math.floor(rng() * (j + 1));
+        var tmp = idxs[j]; idxs[j] = idxs[r]; idxs[r] = tmp;
+      }
+      var newOpts = idxs.map(function (ix) { return q.options[ix]; });
+      var newAns = idxs.indexOf(Number(q.answer));
+      byStage[sid].push({
+        id: q.id,
+        stageId: sid,
+        prompt: q.prompt,
+        options: newOpts,
+        answer: newAns,
+        explanation: q.explanation
+      });
+    }
+
+    // Shuffle within each stage
+    for (var s = 1; s <= 6; s++) {
+      var arr = byStage[s];
+      for (var k = arr.length - 1; k > 0; k--) {
+        var rr = Math.floor(rng() * (k + 1));
+        var t = arr[k]; arr[k] = arr[rr]; arr[rr] = t;
+      }
+    }
+
+    // Interleave stages 1..6 evenly
+    var deck = [];
+    var maxLen = 12;
+    for (var row = 0; row < maxLen; row++) {
+      for (var st = 1; st <= 6; st++) {
+        if (byStage[st][row]) deck.push(byStage[st][row]);
+      }
+    }
+    return deck;
+  }
+
   var engine = null;
   var controlMode = 'auto';
   var fpsMode = 'auto';
   var gameActive = false;
 
-  var currentStageIdx = 0; // 0..3 (4 stages)
-  var wavesPerStage = 2;
+  var matchConfig = PACING_CONFIG[15];
+  var matchSeed = 12345;
+  var matchDeck = [];
+  var questionCursor = 0;
+
+  var currentStageIdx = 0;
   var currentWave = 0;
+  var scoreMult = 1;
+  var runnerCombo = 0;
+
   var matchSecondsLeft = 15 * 60;
   var matchTimerId = null;
   var phaseTimerId = null;
   var subIntervalId = null;
   var subIntervalId2 = null;
   var phaseTimeoutId = null;
+  var hudScoreIntervalId = null;
+  var keybindFadeTimeoutId = null;
   var phaseSecondsLeft = 0;
 
   var localRolledThisTurn = false;
   var localDoubleDiceActive = false;
-  var questionCursor = 0;
+  var activeQuickQuiz = null; // { q, mode: 'board'|'mg2'|'mg4', answered: bool }
   var transitionOverlayEl = null;
+
+  function setBodyScene(sceneName) {
+    document.body.dataset.scene = sceneName;
+    var kb = $('pc-keybinds');
+    if (kb) {
+      kb.classList.remove('faded');
+      clearTimeout(keybindFadeTimeoutId);
+      keybindFadeTimeoutId = setTimeout(function () {
+        kb.classList.add('faded');
+      }, 5000);
+    }
+  }
+
+  function setQuizPromptActive(active) {
+    document.body.classList.toggle('quiz-prompt-active', Boolean(active));
+  }
 
   function ensureTransitionOverlay() {
     if (transitionOverlayEl) return transitionOverlayEl;
@@ -155,7 +248,7 @@
       setTimeout(function () {
         if (typeof onDone === 'function') onDone();
       }, 420);
-    }, 2400);
+    }, 2300);
   }
 
   function applyControlMode(mode) {
@@ -188,6 +281,15 @@
     var m = Math.floor(s / 60);
     var rem = s % 60;
     return (m < 10 ? '0' + m : String(m)) + ':' + (rem < 10 ? '0' + rem : String(rem));
+  }
+
+  function updateMyScoreHUD() {
+    var el = $('hud-my-score');
+    if (!el || !engine || !engine.localPlayer) return;
+    var ranked = engine.getRankedPlayers();
+    var lp = engine.localPlayer;
+    var rank = ranked.indexOf(lp) + 1;
+    el.textContent = '🏅 Hạng #' + rank + ' • ⭐ ' + lp.score + 'đ' + (scoreMult > 1 ? ' 🔥x2' : '');
   }
 
   function updateAliveHUD() {
@@ -233,6 +335,7 @@
       }
       lb.innerHTML = html;
     }
+    updateMyScoreHUD();
   }
 
   function clearPhaseTimers() {
@@ -242,18 +345,24 @@
     clearTimeout(phaseTimeoutId);
   }
 
-  function startMatch(playerName, remotePlayers) {
+  function startMatch(playerName, remotePlayers, seedOverride) {
     $('lobby-overlay').classList.remove('active');
     $('victory-overlay').classList.remove('active');
 
     var durMin = parseInt($('select-duration').value, 10) || 15;
-    wavesPerStage = durMin === 10 ? 1 : (durMin === 20 ? 3 : 2);
+    matchConfig = PACING_CONFIG[durMin] || PACING_CONFIG[15];
+    matchSeed = seedOverride || Date.now();
+    matchDeck = buildMatchDeck(matchSeed);
+    questionCursor = 0;
+
     matchSecondsLeft = durMin * 60;
     currentStageIdx = 0;
     currentWave = 0;
-    questionCursor = 0;
+    scoreMult = 1;
+    runnerCombo = 0;
     gameActive = true;
 
+    engine.scoreMultiplier = 1;
     engine.spawnBoardPlayers(playerName || 'Chiến Binh Đổi Mới', remotePlayers || []);
     engine.start();
     updateAliveHUD();
@@ -267,33 +376,39 @@
       $('hud-match-timer').textContent = '⏱ ' + formatMMSS(matchSecondsLeft);
     }, 1000);
 
+    clearInterval(hudScoreIntervalId);
+    hudScoreIntervalId = setInterval(updateMyScoreHUD, 800);
+
     startStageBoardPhase();
   }
 
   function startStageBoardPhase() {
     if (!gameActive) return;
-    if (currentStageIdx >= 4) {
+    if (currentStageIdx >= matchConfig.stages.length) {
       endMatch();
       return;
     }
 
     clearPhaseTimers();
-    var stageNames = [
-      'GĐ 1/4 • Bục Đáp Án',
-      'GĐ 2/4 • Đấu Súng 3D',
-      'GĐ 3/4 • Đường Chạy 4 Làn',
-      'GĐ 4/4 • Mưa Bom & Sao'
-    ];
-    $('hud-stage').textContent = stageNames[currentStageIdx] || 'Đấu Trường';
+    activeQuickQuiz = null;
+    setQuizPromptActive(false);
+    setBodyScene('board');
+
+    var isFinal = (currentStageIdx === matchConfig.stages.length - 1);
+    scoreMult = isFinal ? 2 : 1;
+    engine.scoreMultiplier = scoreMult;
+
+    $('hud-stage').textContent = 'Chặng ' + (currentStageIdx + 1) + '/' + matchConfig.stages.length;
     $('hud-phase-badge').textContent = '🎲 Bàn Cờ';
 
     $('hud-board-controls').classList.remove('hidden');
     $('hud-question').classList.add('hidden');
+    $('hud-question').classList.remove('compact');
 
     localRolledThisTurn = false;
     localDoubleDiceActive = false;
     $('btn-roll-dice').disabled = false;
-    $('dice-result-banner').textContent = 'Nhấn Tung Xúc Xắc (R) để đi trên bàn cờ 30 ô & tích điểm!';
+    $('dice-result-banner').textContent = 'Tung Xúc Xắc (R) để đi trên bàn cờ 30 ô!';
 
     engine.enterBoardPhase();
     updateBoardHUD();
@@ -303,21 +418,41 @@
       if (!p.isBot) continue;
       (function (bot) {
         setTimeout(function () {
-          if (!gameActive || engine.roundState !== 'board') return;
+          if (!gameActive || engine.activeScene !== 'board') return;
           var roll = 1 + Math.floor(Math.random() * 6);
           applyBoardMove(bot, roll, false);
-        }, 600 + Math.random() * 4000);
+        }, 600 + Math.random() * 3800);
       })(p);
     }
 
     if (global.GameNet) {
-      global.GameNet.broadcast({ type: 'phase_sync', scene: 'board', stageIdx: currentStageIdx });
+      global.GameNet.broadcast({ type: 'phase_sync', scene: 'board', stageIdx: currentStageIdx, seed: matchSeed });
     }
 
-    startPhaseCountdown(BOARD_TURN_SEC, function () {
+    startPhaseCountdown(BOARD_DICE_SEC, function () {
       if (!localRolledThisTurn) rollLocalDice();
+      startBoardLightningQuiz();
+    });
+  }
+
+  function startBoardLightningQuiz() {
+    if (!gameActive) return;
+    var q = getNextQuestion();
+    activeQuickQuiz = { q: q, mode: 'board', answered: false };
+    setQuizPromptActive(true);
+
+    $('hud-phase-badge').textContent = '⚡ Câu Hỏi Nhanh';
+    $('hud-question').classList.remove('hidden', 'compact');
+    showQuestionUI(q);
+
+    startPhaseCountdown(BOARD_QUIZ_SEC, function () {
+      if (activeQuickQuiz && !activeQuickQuiz.answered) {
+        revealQuestionUI(q);
+      }
+      setQuizPromptActive(false);
+      activeQuickQuiz = null;
       currentWave = 0;
-      phaseTimeoutId = setTimeout(launchStageMinigame, 700);
+      phaseTimeoutId = setTimeout(launchStageMinigame, 1400);
     });
   }
 
@@ -331,28 +466,28 @@
 
     if (tileInfo.type === 'trophy') {
       player.trophies += 1;
-      player.score += 300;
-      msg += ' • +1 Cúp 🏆 & +300đ!';
+      player.score += 300 * scoreMult;
+      msg += ' • +1 Cúp 🏆 & +' + (300 * scoreMult) + 'đ!';
     } else if (tileInfo.type === 'item') {
       var itemIds = ['double_dice', 'magnet', 'bomb', 'shield'];
       var picked = itemIds[Math.floor(Math.random() * itemIds.length)];
       if (player.items.length < 2) player.items.push(picked);
-      player.score += 80;
-      msg += ' • Nhận vật phẩm 🎁 & +80đ!';
+      player.score += 80 * scoreMult;
+      msg += ' • Nhận vật phẩm 🎁!';
     } else if (tileInfo.type === 'boost') {
-      player.score += 150;
-      msg += ' • +150 điểm 🚀!';
+      player.score += 150 * scoreMult;
+      msg += ' • +' + (150 * scoreMult) + 'đ 🚀!';
     } else if (tileInfo.type === 'trap') {
       if (player.shielded) {
         player.shielded = false;
         msg += ' • Khiên 🛡️ đỡ bẫy!';
       } else {
         player.score = Math.max(0, player.score - 60);
-        msg += ' • -60 điểm ⚠️!';
+        msg += ' • -60đ ⚠️!';
       }
     } else {
-      player.score += 100;
-      msg += ' • +100 điểm!';
+      player.score += 100 * scoreMult;
+      msg += ' • +' + (100 * scoreMult) + 'đ!';
     }
 
     if (isLocal && $('dice-result-banner')) {
@@ -362,7 +497,7 @@
   }
 
   function rollLocalDice() {
-    if (localRolledThisTurn || engine.roundState !== 'board') return;
+    if (localRolledThisTurn || engine.activeScene !== 'board') return;
     var lp = engine.localPlayer;
     if (!lp) return;
 
@@ -385,24 +520,26 @@
 
     if (itemId === 'double_dice') {
       localDoubleDiceActive = true;
-      $('dice-result-banner').textContent = '🎲 Đã bật Xúc Xắc Đôi cho lượt tung!';
+      $('dice-result-banner').textContent = '🎲 Đã bật Xúc Xắc Đôi!';
     } else if (itemId === 'shield') {
       lp.shielded = true;
       $('dice-result-banner').textContent = '🛡️ Đã bật Khiên Bảo Vệ!';
     } else if (itemId === 'magnet') {
-      lp.score += 150;
-      $('dice-result-banner').textContent = '🧲 Nam Châm hút +150 điểm!';
+      lp.score += 150 * scoreMult;
+      $('dice-result-banner').textContent = '🧲 Nam Châm hút +' + (150 * scoreMult) + 'đ!';
     } else if (itemId === 'bomb') {
-      lp.score += 120;
-      $('dice-result-banner').textContent = '💣 Đặt Bom phá rối (+120 điểm)!';
+      lp.score += 120 * scoreMult;
+      $('dice-result-banner').textContent = '💣 Đặt Bom phá rối (+' + (120 * scoreMult) + 'đ)!';
     }
     sfx.correct();
     updateBoardHUD();
   }
 
   function getNextQuestion() {
-    var qs = (global.BR_QUESTIONS && global.BR_QUESTIONS.questions) || [];
-    if (qs.length === 0) {
+    if (matchDeck.length === 0) {
+      matchDeck = buildMatchDeck(matchSeed);
+    }
+    if (matchDeck.length === 0) {
       return {
         prompt: 'Đại hội XIII đặt mục tiêu đến năm 2045 Việt Nam trở thành nước gì?',
         options: ['Nước phát triển, thu nhập cao', 'Nước đang phát triển', 'Nước công nghiệp mới', 'Nước thu nhập trung bình'],
@@ -410,70 +547,103 @@
         explanation: 'Tầm nhìn 2045: Việt Nam trở thành nước phát triển, thu nhập cao.'
       };
     }
-    var q = qs[questionCursor % qs.length];
+    var q = matchDeck[questionCursor % matchDeck.length];
     questionCursor++;
     return q;
+  }
+
+  function handleQuickQuizAnswer(optIdx) {
+    if (!activeQuickQuiz || activeQuickQuiz.answered) return;
+    activeQuickQuiz.answered = true;
+    var q = activeQuickQuiz.q;
+    var lp = engine.localPlayer;
+    var isCorrect = Number(optIdx) === Number(q.answer);
+
+    revealQuestionUI(q, optIdx);
+
+    if (isCorrect && lp) {
+      sfx.correct();
+      if (activeQuickQuiz.mode === 'board') {
+        var tiles = (global.BR_QUESTIONS && global.BR_QUESTIONS.boardTiles) || [];
+        var onQuizTile = tiles[lp.tile] && tiles[lp.tile].type === 'quiz';
+        var bonus = (onQuizTile ? 300 : 150) * scoreMult;
+        lp.score += bonus;
+        $('q-feedback').textContent = '✓ Chính xác! +' + bonus + 'đ! ' + (q.explanation || '');
+      } else if (activeQuickQuiz.mode === 'mg4') {
+        var mg4Bonus = 200 * scoreMult;
+        lp.score += mg4Bonus;
+        lp.shielded = true;
+        $('q-feedback').textContent = '✓ Chính xác! +' + mg4Bonus + 'đ & Khiên 🛡️ né bom!';
+      }
+      updateMyScoreHUD();
+    } else {
+      $('q-feedback').textContent = '✗ Chưa đúng! ' + (q.explanation || '');
+    }
   }
 
   function launchStageMinigame() {
     if (!gameActive) return;
     clearPhaseTimers();
     $('hud-board-controls').classList.add('hidden');
+    $('hud-question').classList.add('hidden');
 
-    var meta = [
-      {
-        scene: 'mg1_quiz',
-        kicker: 'CHUYỂN CẢNH • MINI-GAME 1',
+    var sceneKey = matchConfig.stages[currentStageIdx];
+    var isFinal = (currentStageIdx === matchConfig.stages.length - 1);
+    var finalBanner = isFinal ? ' 🔥 CHUNG KẾT NHÂN ĐÔI ĐIỂM (x2)!' : '';
+
+    var metaMap = {
+      mg1_quiz: {
+        kicker: 'CHUYỂN CẢNH • MINI-GAME' + finalBanner,
         title: 'Đấu Trường Bục Đáp Án',
-        desc: 'Chạy lên bục A / B / C / D đúng trước khi hết giờ (+250đ)!',
+        desc: 'Chạy lên bục A / B / C / D đúng trước khi hết giờ (+250đ/câu)!',
         hint: 'Điều khiển: WASD/Mũi tên, Space Nhảy, Shift Lướt, E Đẩy, phím 1-4',
         fn: runMinigame1PlatformQuiz
       },
-      {
-        scene: 'mg2_shooter',
-        kicker: 'CHUYỂN CẢNH • MINI-GAME 2',
+      mg2_shooter: {
+        kicker: 'CHUYỂN CẢNH • MINI-GAME' + finalBanner,
         title: 'Đấu Súng Tri Thức 3D',
-        desc: 'Bắn hạ các quả cầu mục tiêu (+50/+120đ) và đẩy lùi đối thủ (+30đ)!',
+        desc: 'Bắn Drone màu trùng đáp án ĐÚNG (+200đ) và hạ mục tiêu (+50/+120đ)!',
         hint: 'Điều khiển: F hoặc Click chuột / nút Bắn để bắn tia laser!',
         fn: runMinigame2Shooter
       },
-      {
-        scene: 'mg3_runner',
-        kicker: 'CHUYỂN CẢNH • MINI-GAME 3',
+      mg3_runner: {
+        kicker: 'CHUYỂN CẢNH • MINI-GAME' + finalBanner,
         title: 'Đường Chạy 4 Làn (Subway Surfers)',
-        desc: 'Nhảy qua chướng ngại vật đỏ và lọt vào Cổng Đáp Án A/B/C/D đúng (+300đ)!',
+        desc: 'Nhảy qua chướng ngại vật đỏ và lọt vào Cổng Đáp Án đúng (+300đ combo)!',
         hint: 'Điều khiển: A/D hoặc ←/→ hoặc 1-4 chuyển làn • Space nhảy!',
         fn: runMinigame3Runner
       },
-      {
-        scene: 'mg4_stars',
-        kicker: 'CHUYỂN CẢNH • MINI-GAME 4',
+      mg4_stars: {
+        kicker: 'CHUYỂN CẢNH • MINI-GAME' + finalBanner,
         title: 'Mưa Bom & Săn Sao Kho Báu',
-        desc: 'Thu thập Sao Vàng/Cầu Vồng (+60/+150đ) và né vùng Bom đỏ (-40đ)!',
+        desc: 'Nhặt Sao (+60/+150đ), né Bom đỏ (-40đ), trả lời nhanh nhận Khiên 🛡️!',
         hint: 'Điều khiển: Di chuyển + Lướt (Shift) + Nhảy (Space)!',
         fn: runMinigame4StarsAndBombs
       }
-    ][currentStageIdx];
+    };
 
+    var meta = metaMap[sceneKey];
     if (!meta) {
       endMatch();
       return;
     }
 
     if (global.GameNet) {
-      global.GameNet.broadcast({ type: 'phase_sync', scene: meta.scene, stageIdx: currentStageIdx });
+      global.GameNet.broadcast({ type: 'phase_sync', scene: sceneKey, stageIdx: currentStageIdx, seed: matchSeed });
     }
 
     showSceneTransition(meta.kicker, meta.title, meta.desc, meta.hint, function () {
-      engine.loadScene(meta.scene);
+      setBodyScene(sceneKey);
+      engine.loadScene(sceneKey);
     }, meta.fn);
   }
 
   /* ---- MINI-GAME 1: ĐẤU TRƯỜNG BỤC ĐÁP ÁN ---- */
   function runMinigame1PlatformQuiz() {
     var q = getNextQuestion();
-    $('hud-question').classList.remove('hidden');
-    $('hud-phase-badge').textContent = '❓ Bục Đáp Án';
+    var isGolden = (currentWave === matchConfig.quizWaves - 1);
+    $('hud-question').classList.remove('hidden', 'compact');
+    $('hud-phase-badge').textContent = isGolden ? '🌟 Câu Hỏi Vàng' : '❓ Bục Đáp Án';
     showQuestionUI(q);
     engine.enterQuizMinigame(Number(q.answer));
 
@@ -482,14 +652,16 @@
       engine.revealAnswer(Number(q.answer));
       sfx.correct();
 
+      var pts = (isGolden ? 350 : 250) * scoreMult;
       var winners = engine.getQuizCorrectPlayers();
       for (var i = 0; i < winners.length; i++) {
-        winners[i].score += 250;
+        winners[i].score += pts;
       }
+      updateMyScoreHUD();
 
       phaseTimeoutId = setTimeout(function () {
         currentWave++;
-        if (currentWave < wavesPerStage) {
+        if (currentWave < matchConfig.quizWaves) {
           runMinigame1PlatformQuiz();
         } else {
           currentStageIdx++;
@@ -499,13 +671,30 @@
     });
   }
 
-  /* ---- MINI-GAME 2: ĐẤU SÚNG TRI THỨC (SOLO SHOOTER) ---- */
+  /* ---- MINI-GAME 2: ĐẤU SÚNG TRI THỨC (SOLO SHOOTER + QUIZ DRONES) ---- */
   function runMinigame2Shooter() {
-    $('hud-question').classList.add('hidden');
     $('hud-phase-badge').textContent = '🔫 Đấu Súng 3D';
     engine.enterShooterMinigame();
 
-    startPhaseCountdown(SHOOTER_SEC, function () {
+    function cycleShooterQuiz() {
+      var q = getNextQuestion();
+      $('hud-question').classList.remove('hidden');
+      $('hud-question').classList.add('compact');
+      showQuestionUI(q);
+      engine.setShooterQuizTarget(Number(q.answer));
+    }
+
+    cycleShooterQuiz();
+    subIntervalId = setInterval(function () {
+      if (gameActive && engine.activeScene === 'mg2_shooter') {
+        cycleShooterQuiz();
+      }
+    }, 16000);
+
+    startPhaseCountdown(matchConfig.shooterSec, function () {
+      clearInterval(subIntervalId);
+      $('hud-question').classList.add('hidden');
+      $('hud-question').classList.remove('compact');
       sfx.correct();
       currentStageIdx++;
       showScoreboardFlash(startStageBoardPhase);
@@ -514,33 +703,35 @@
 
   /* ---- MINI-GAME 3: ĐƯỜNG CHẠY 4 LÀN KIỂU SUBWAY SURFERS ---- */
   function runMinigame3Runner() {
-    $('hud-question').classList.remove('hidden');
+    runnerCombo = 0;
+    $('hud-question').classList.remove('hidden', 'compact');
     $('hud-phase-badge').textContent = '🏃 Đường Chạy 4 Làn';
+    engine.runnerSpeed = 16;
     engine.enterRunnerMinigame();
 
     var currentGateQ = getNextQuestion();
     showQuestionUI(currentGateQ);
     engine.spawnRunnerGate(Number(currentGateQ.answer));
 
-    // Obstacles every 1.7s
     subIntervalId = setInterval(function () {
-      if (gameActive && engine.roundState === 'runner') {
+      if (gameActive && engine.activeScene === 'mg3_runner') {
         engine.spawnRunnerObstacle();
       }
     }, 1700);
 
-    // New Answer Gate every 9.5s
     subIntervalId2 = setInterval(function () {
-      if (gameActive && engine.roundState === 'runner') {
+      if (gameActive && engine.activeScene === 'mg3_runner') {
+        engine.runnerSpeed = Math.min(19.5, engine.runnerSpeed + 0.8);
         currentGateQ = getNextQuestion();
         showQuestionUI(currentGateQ);
         engine.spawnRunnerGate(Number(currentGateQ.answer));
       }
-    }, 9500);
+    }, 8800);
 
-    startPhaseCountdown(RUNNER_SEC, function () {
+    startPhaseCountdown(matchConfig.runnerSec, function () {
       clearInterval(subIntervalId);
       clearInterval(subIntervalId2);
+      $('hud-question').classList.add('hidden');
       sfx.correct();
       currentStageIdx++;
       showScoreboardFlash(startStageBoardPhase);
@@ -549,22 +740,46 @@
 
   /* ---- MINI-GAME 4: MƯA BOM & SĂN SAO KHO BÁU ---- */
   function runMinigame4StarsAndBombs() {
-    $('hud-question').classList.add('hidden');
     $('hud-phase-badge').textContent = '💣 Mưa Bom & Sao';
     engine.enterStarRushMinigame();
     engine.spawnBombs(4);
 
+    function cycleStarQuiz() {
+      var q = getNextQuestion();
+      activeQuickQuiz = { q: q, mode: 'mg4', answered: false };
+      setQuizPromptActive(true);
+      $('hud-question').classList.remove('hidden');
+      $('hud-question').classList.add('compact');
+      showQuestionUI(q);
+    }
+
+    cycleStarQuiz();
     subIntervalId = setInterval(function () {
-      if (gameActive && engine.roundState === 'starrush') {
+      if (gameActive && engine.activeScene === 'mg4_stars') {
         engine.spawnBombs(4);
       }
     }, 4200);
 
-    startPhaseCountdown(STAR_BOMB_SEC, function () {
+    subIntervalId2 = setInterval(function () {
+      if (gameActive && engine.activeScene === 'mg4_stars') {
+        cycleStarQuiz();
+      }
+    }, 16000);
+
+    startPhaseCountdown(matchConfig.starBombSec, function () {
       clearInterval(subIntervalId);
+      clearInterval(subIntervalId2);
+      setQuizPromptActive(false);
+      activeQuickQuiz = null;
+      $('hud-question').classList.add('hidden');
+      $('hud-question').classList.remove('compact');
       sfx.correct();
       currentStageIdx++;
-      endMatch();
+      if (currentStageIdx >= matchConfig.stages.length) {
+        endMatch();
+      } else {
+        showScoreboardFlash(startStageBoardPhase);
+      }
     });
   }
 
@@ -581,11 +796,13 @@
     $('q-feedback').textContent = '';
   }
 
-  function revealQuestionUI(q) {
+  function revealQuestionUI(q, pickedIdx) {
     var correctIdx = Number(q.answer);
     for (var i = 0; i < 4; i++) {
       var optEl = $('q-opt-' + i);
-      if (optEl) optEl.classList.add(i === correctIdx ? 'correct' : 'wrong');
+      if (!optEl) continue;
+      if (i === correctIdx) optEl.classList.add('correct');
+      else if (pickedIdx === undefined || i === pickedIdx) optEl.classList.add('wrong');
     }
     $('q-feedback').textContent = q.explanation || '';
   }
@@ -616,7 +833,10 @@
   function endMatch() {
     gameActive = false;
     clearInterval(matchTimerId);
+    clearInterval(hudScoreIntervalId);
     clearPhaseTimers();
+    setQuizPromptActive(false);
+    setBodyScene('victory');
     engine.loadScene('board');
     sfx.fanfare();
 
@@ -649,6 +869,14 @@
 
   function bindKeyboard() {
     document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        var drawer = $('hud-settings-drawer');
+        if (drawer && !drawer.classList.contains('hidden')) {
+          drawer.classList.add('hidden');
+          if ($('btn-settings-menu')) $('btn-settings-menu').setAttribute('aria-expanded', 'false');
+        }
+      }
+
       if (!gameActive) return;
       var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
@@ -672,7 +900,12 @@
       } else if (k === 'q') {
         useLocalItem(0);
       } else if (k >= '1' && k <= '4') {
-        engine.steerToPlatform(parseInt(k, 10) - 1);
+        var idx = parseInt(k, 10) - 1;
+        if (activeQuickQuiz && !activeQuickQuiz.answered) {
+          handleQuickQuizAnswer(idx);
+        } else {
+          engine.steerToPlatform(idx);
+        }
       }
     });
 
@@ -715,7 +948,13 @@
 
     for (var i = 0; i < 4; i++) {
       (function (idx) {
-        bindTouchButton('btn-ans-' + idx, function () { engine.steerToPlatform(idx); });
+        bindTouchButton('btn-ans-' + idx, function () {
+          if (activeQuickQuiz && !activeQuickQuiz.answered) {
+            handleQuickQuizAnswer(idx);
+          } else {
+            engine.steerToPlatform(idx);
+          }
+        });
       })(i);
     }
   }
@@ -729,16 +968,30 @@
   }
 
   function init() {
+    setBodyScene('lobby');
+
     var canvas = $('game-canvas');
     engine = new global.Engine3D(canvas, {
       onStarCollected: function (player) {
         if (player.isLocal) sfx.star();
       },
+      onShooterQuizHit: function (player) {
+        if (player.isLocal) {
+          sfx.correct();
+          $('q-feedback').textContent = '🎯 Bắn trúng Drone Đáp Án! +' + (200 * scoreMult) + 'đ!';
+        }
+      },
       onRunnerGateResult: function (isCorrect) {
         if (isCorrect) {
+          runnerCombo++;
+          var comboBonus = runnerCombo >= 3 ? 150 : (runnerCombo === 2 ? 80 : 0);
+          if (comboBonus > 0 && engine.localPlayer) {
+            engine.localPlayer.score += comboBonus * scoreMult;
+          }
           sfx.correct();
-          $('q-feedback').textContent = '✓ Chính xác! +300 điểm!';
+          $('q-feedback').textContent = '✓ Chính xác! Combo x' + runnerCombo + ' (+' + ((300 + comboBonus) * scoreMult) + 'đ)!';
         } else {
+          runnerCombo = 0;
           $('q-feedback').textContent = '✗ Sai làn rồi! Tiếp tục chạy!';
         }
       },
@@ -749,10 +1002,43 @@
     });
 
     canvas.addEventListener('pointerdown', function () {
-      if (gameActive && engine.roundState === 'shooter') {
+      if (gameActive && engine.activeScene === 'mg2_shooter') {
         fireLocalShot();
       }
     });
+
+    // Clickable #q-opt-0..3 for Board Lightning Quiz & MG4 Treasure Quiz
+    for (var qi = 0; qi < 4; qi++) {
+      (function (idx) {
+        var optEl = $('q-opt-' + idx);
+        if (optEl) {
+          optEl.addEventListener('click', function () {
+            if (activeQuickQuiz && !activeQuickQuiz.answered) {
+              handleQuickQuizAnswer(idx);
+            }
+          });
+        }
+      })(qi);
+    }
+
+    // Settings drawer toggle + outside click close
+    var settingsBtn = $('btn-settings-menu');
+    var settingsDrawer = $('hud-settings-drawer');
+    if (settingsBtn && settingsDrawer) {
+      settingsBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var isHidden = settingsDrawer.classList.toggle('hidden');
+        settingsBtn.setAttribute('aria-expanded', isHidden ? 'false' : 'true');
+      });
+      document.addEventListener('click', function (e) {
+        if (!settingsDrawer.classList.contains('hidden') &&
+            !settingsDrawer.contains(e.target) &&
+            e.target !== settingsBtn) {
+          settingsDrawer.classList.add('hidden');
+          settingsBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
 
     if (global.GameNet) {
       var initialRoom = global.GameNet.getInitialRoomCode();
@@ -826,7 +1112,7 @@
         onRosterChange: renderOnlineRoster,
         onMessage: function (msg) {
           if (msg && msg.type === 'start_match') {
-            startMatch(name, msg.players || global.GameNet.roster);
+            startMatch(name, msg.players || global.GameNet.roster, msg.seed);
           }
         },
         onError: function (msg) { $('connection-status').textContent = msg; }
@@ -836,25 +1122,29 @@
     $('btn-start-online-match').addEventListener('click', function () {
       var name = ($('input-player-name').value || '').trim() || 'Host';
       var roster = global.GameNet ? global.GameNet.roster : [];
+      var seed = Date.now();
       if (global.GameNet) {
-        global.GameNet.broadcast({ type: 'start_match', players: roster });
+        global.GameNet.broadcast({ type: 'start_match', players: roster, seed: seed });
       }
       applyFpsMode($('select-fps').value);
       applyControlMode($('select-controls').value);
-      startMatch(name, roster);
+      startMatch(name, roster, seed);
     });
 
     $('btn-play-solo').addEventListener('click', function () {
       var name = ($('input-player-name').value || '').trim() || 'Chiến Binh Đổi Mới';
       applyFpsMode($('select-fps').value);
       applyControlMode($('select-controls').value);
-      startMatch(name, []);
+      startMatch(name, [], Date.now());
     });
 
     $('btn-restart-br').addEventListener('click', function () {
       gameActive = false;
       clearInterval(matchTimerId);
+      clearInterval(hudScoreIntervalId);
       clearPhaseTimers();
+      setQuizPromptActive(false);
+      setBodyScene('lobby');
       engine.loadScene('board');
       $('victory-overlay').classList.remove('active');
       $('lobby-overlay').classList.add('active');
