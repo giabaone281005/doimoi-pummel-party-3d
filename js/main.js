@@ -85,6 +85,78 @@
   var localRolledThisTurn = false;
   var localDoubleDiceActive = false;
   var questionCursor = 0;
+  var transitionOverlayEl = null;
+
+  function ensureTransitionOverlay() {
+    if (transitionOverlayEl) return transitionOverlayEl;
+    var el = document.createElement('div');
+    el.id = 'scene-transition-overlay';
+    el.style.cssText =
+      'position:fixed;inset:0;z-index:900;display:flex;align-items:center;justify-content:center;' +
+      'background:radial-gradient(circle at center,rgba(15,23,42,0.96),rgba(2,6,23,0.99));' +
+      'color:#f8fafc;opacity:0;pointer-events:none;transition:opacity 0.45s ease;padding:24px;text-align:center;';
+    el.innerHTML =
+      '<div style="max-width:640px;">' +
+        '<div id="sto-kicker" style="color:#facc15;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:8px;font-size:0.95rem;"></div>' +
+        '<h2 id="sto-title" style="margin:0 0 12px;font-size:clamp(1.6rem,4vw,2.6rem);font-weight:900;"></h2>' +
+        '<p id="sto-desc" style="margin:0 0 14px;color:#cbd5e1;font-size:1.1rem;line-height:1.5;"></p>' +
+        '<div id="sto-extra" style="color:#38bdf8;font-weight:700;font-size:1rem;"></div>' +
+      '</div>';
+    document.body.appendChild(el);
+    transitionOverlayEl = el;
+    return el;
+  }
+
+  function showSceneTransition(kicker, title, desc, hint, onMidpoint, onDone) {
+    var el = ensureTransitionOverlay();
+    el.querySelector('#sto-kicker').textContent = kicker || '';
+    el.querySelector('#sto-title').textContent = title || '';
+    el.querySelector('#sto-desc').textContent = desc || '';
+    el.querySelector('#sto-extra').textContent = hint || '';
+    el.style.pointerEvents = 'auto';
+    el.style.opacity = '1';
+
+    setTimeout(function () {
+      if (typeof onMidpoint === 'function') onMidpoint();
+    }, 480);
+
+    setTimeout(function () {
+      el.style.opacity = '0';
+      el.style.pointerEvents = 'none';
+      setTimeout(function () {
+        if (typeof onDone === 'function') onDone();
+      }, 450);
+    }, 2000);
+  }
+
+  function showScoreboardFlash(onDone) {
+    var el = ensureTransitionOverlay();
+    var ranked = engine.getRankedPlayers();
+    var lp = engine.localPlayer;
+    var myRank = lp ? (ranked.indexOf(lp) + 1) : 1;
+
+    var topHtml = ranked.slice(0, 5).map(function (p, idx) {
+      return '<div style="display:flex;justify-content:space-between;padding:6px 12px;background:rgba(255,255,255,0.06);border-radius:8px;margin-bottom:6px;">' +
+        '<span>#' + (idx + 1) + ' ' + p.name + (p.isLocal ? ' (Bạn)' : '') + '</span>' +
+        '<strong style="color:#facc15;">⭐ ' + p.score + 'đ • 🏆 ' + p.trophies + '</strong>' +
+      '</div>';
+    }).join('');
+
+    el.querySelector('#sto-kicker').textContent = 'BẢNG XẾP HẠNG TẠM THỜI';
+    el.querySelector('#sto-title').textContent = 'Hạng của bạn: #' + myRank + ' / ' + ranked.length;
+    el.querySelector('#sto-desc').innerHTML = topHtml;
+    el.querySelector('#sto-extra').textContent = 'Chuẩn bị quay lại Bàn Cờ 30 ô...';
+    el.style.pointerEvents = 'auto';
+    el.style.opacity = '1';
+
+    setTimeout(function () {
+      el.style.opacity = '0';
+      el.style.pointerEvents = 'none';
+      setTimeout(function () {
+        if (typeof onDone === 'function') onDone();
+      }, 420);
+    }, 2400);
+  }
 
   function applyControlMode(mode) {
     controlMode = mode || 'auto';
@@ -238,10 +310,14 @@
       })(p);
     }
 
+    if (global.GameNet) {
+      global.GameNet.broadcast({ type: 'phase_sync', scene: 'board', stageIdx: currentStageIdx });
+    }
+
     startPhaseCountdown(BOARD_TURN_SEC, function () {
       if (!localRolledThisTurn) rollLocalDice();
       currentWave = 0;
-      phaseTimeoutId = setTimeout(launchStageMinigame, 900);
+      phaseTimeoutId = setTimeout(launchStageMinigame, 700);
     });
   }
 
@@ -344,15 +420,53 @@
     clearPhaseTimers();
     $('hud-board-controls').classList.add('hidden');
 
-    if (currentStageIdx === 0) {
-      runMinigame1PlatformQuiz();
-    } else if (currentStageIdx === 1) {
-      runMinigame2Shooter();
-    } else if (currentStageIdx === 2) {
-      runMinigame3Runner();
-    } else {
-      runMinigame4StarsAndBombs();
+    var meta = [
+      {
+        scene: 'mg1_quiz',
+        kicker: 'CHUYỂN CẢNH • MINI-GAME 1',
+        title: 'Đấu Trường Bục Đáp Án',
+        desc: 'Chạy lên bục A / B / C / D đúng trước khi hết giờ (+250đ)!',
+        hint: 'Điều khiển: WASD/Mũi tên, Space Nhảy, Shift Lướt, E Đẩy, phím 1-4',
+        fn: runMinigame1PlatformQuiz
+      },
+      {
+        scene: 'mg2_shooter',
+        kicker: 'CHUYỂN CẢNH • MINI-GAME 2',
+        title: 'Đấu Súng Tri Thức 3D',
+        desc: 'Bắn hạ các quả cầu mục tiêu (+50/+120đ) và đẩy lùi đối thủ (+30đ)!',
+        hint: 'Điều khiển: F hoặc Click chuột / nút Bắn để bắn tia laser!',
+        fn: runMinigame2Shooter
+      },
+      {
+        scene: 'mg3_runner',
+        kicker: 'CHUYỂN CẢNH • MINI-GAME 3',
+        title: 'Đường Chạy 4 Làn (Subway Surfers)',
+        desc: 'Nhảy qua chướng ngại vật đỏ và lọt vào Cổng Đáp Án A/B/C/D đúng (+300đ)!',
+        hint: 'Điều khiển: A/D hoặc ←/→ hoặc 1-4 chuyển làn • Space nhảy!',
+        fn: runMinigame3Runner
+      },
+      {
+        scene: 'mg4_stars',
+        kicker: 'CHUYỂN CẢNH • MINI-GAME 4',
+        title: 'Mưa Bom & Săn Sao Kho Báu',
+        desc: 'Thu thập Sao Vàng/Cầu Vồng (+60/+150đ) và né vùng Bom đỏ (-40đ)!',
+        hint: 'Điều khiển: Di chuyển + Lướt (Shift) + Nhảy (Space)!',
+        fn: runMinigame4StarsAndBombs
+      }
+    ][currentStageIdx];
+
+    if (!meta) {
+      endMatch();
+      return;
     }
+
+    if (global.GameNet) {
+      global.GameNet.broadcast({ type: 'phase_sync', scene: meta.scene, stageIdx: currentStageIdx });
+    }
+
+    showSceneTransition(meta.kicker, meta.title, meta.desc, meta.hint, function () {
+      engine.loadScene(meta.scene);
+    }, meta.fn);
   }
 
   /* ---- MINI-GAME 1: ĐẤU TRƯỜNG BỤC ĐÁP ÁN ---- */
@@ -379,7 +493,7 @@
           runMinigame1PlatformQuiz();
         } else {
           currentStageIdx++;
-          startStageBoardPhase();
+          showScoreboardFlash(startStageBoardPhase);
         }
       }, REVEAL_PAUSE_MS);
     });
@@ -394,7 +508,7 @@
     startPhaseCountdown(SHOOTER_SEC, function () {
       sfx.correct();
       currentStageIdx++;
-      startStageBoardPhase();
+      showScoreboardFlash(startStageBoardPhase);
     });
   }
 
@@ -427,10 +541,9 @@
     startPhaseCountdown(RUNNER_SEC, function () {
       clearInterval(subIntervalId);
       clearInterval(subIntervalId2);
-      engine.setRunnerMode(false);
       sfx.correct();
       currentStageIdx++;
-      startStageBoardPhase();
+      showScoreboardFlash(startStageBoardPhase);
     });
   }
 
@@ -504,7 +617,7 @@
     gameActive = false;
     clearInterval(matchTimerId);
     clearPhaseTimers();
-    engine.setRunnerMode(false);
+    engine.loadScene('board');
     sfx.fanfare();
 
     var ranked = engine.getRankedPlayers();
@@ -742,7 +855,7 @@
       gameActive = false;
       clearInterval(matchTimerId);
       clearPhaseTimers();
-      engine.setRunnerMode(false);
+      engine.loadScene('board');
       $('victory-overlay').classList.remove('active');
       $('lobby-overlay').classList.add('active');
     });

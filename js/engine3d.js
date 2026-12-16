@@ -20,9 +20,19 @@
     quiz: 0x3b82f6
   };
 
+  var SCENE_THEMES = {
+    board: { bg: 0x0c1938, fog: 0x0c1938, density: 0.0065 },
+    mg1_quiz: { bg: 0x2a1437, fog: 0x2a1437, density: 0.008 },
+    mg2_shooter: { bg: 0x09081a, fog: 0x09081a, density: 0.011 },
+    mg3_runner: { bg: 0x0e2954, fog: 0x0e2954, density: 0.0085 },
+    mg4_stars: { bg: 0x24130c, fog: 0x24130c, density: 0.008 }
+  };
+
   var BOARD_RADIUS = 24;
   var PLATFORM_HALF = 4.2;
   var HUB_RADIUS = 5.2;
+  var SHOOTER_HALF = 14.5;
+  var ISLAND_RADIUS = 15.0;
   var GRAVITY = -30;
   var JUMP_VELOCITY = 12.8;
   var MOVE_SPEED = 10.5;
@@ -130,7 +140,7 @@
     this.canvas = canvas;
     this.callbacks = callbacks || {};
     this.targetFps = 'auto';
-    this.cameraMode = 'board';
+    this.activeScene = 'board'; // 'board' | 'mg1_quiz' | 'mg2_shooter' | 'mg3_runner' | 'mg4_stars'
     this.running = false;
     this.rafId = null;
 
@@ -144,19 +154,25 @@
     this.platforms = [];
     this.boardTiles = [];
     this.tileOrnaments = [];
+    this.boardMonument = null;
     this.stars = [];
     this.bombs = [];
     this.targets = [];
     this.bolts = [];
+    this.shooterCrates = [];
     this.runnerObstacles = [];
     this.runnerGates = [];
+    this.runnerStripes = [];
     this.particles = [];
     this.clouds = [];
 
-    this.arenaGroup = new THREE.Group();
-    this.boardGroup = new THREE.Group();
-    this.runnerGroup = new THREE.Group();
-    this.runnerStripes = [];
+    this.scenes = {
+      board: new THREE.Group(),
+      mg1_quiz: new THREE.Group(),
+      mg2_shooter: new THREE.Group(),
+      mg3_runner: new THREE.Group(),
+      mg4_stars: new THREE.Group()
+    };
 
     this.input = {
       up: false,
@@ -166,29 +182,34 @@
       autoTargetPlatform: null
     };
 
-    this.roundState = 'board'; // 'board' | 'quiz' | 'reveal' | 'shooter' | 'runner' | 'starrush'
-    this.runnerActive = false;
-    this.runnerSpeed = 16;
+    this.roundState = 'board';
     this.currentCorrectIndex = -1;
     this.revealTimer = 0;
+    this.runnerSpeed = 16;
 
     this._initScene();
-    this.scene.add(this.arenaGroup);
-    this.scene.add(this.boardGroup);
-    this.scene.add(this.runnerGroup);
-    this.runnerGroup.visible = false;
 
-    this._buildArena();
-    this._buildBoardRing();
-    this._buildRunnerTrack();
+    var keys = Object.keys(this.scenes);
+    for (var i = 0; i < keys.length; i++) {
+      this.scene.add(this.scenes[keys[i]]);
+    }
+
+    this._buildBoardScene();
+    this._buildQuizScene();
+    this._buildShooterScene();
+    this._buildRunnerScene();
+    this._buildStarsScene();
+    this._buildClouds();
     this._bindResize();
+
+    this.loadScene('board');
   }
 
   Engine3D.prototype._initScene = function () {
     var THREE = global.THREE;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0c1938);
-    this.scene.fog = new THREE.FogExp2(0x0c1938, 0.0075);
+    this.scene.background = new THREE.Color(SCENE_THEMES.board.bg);
+    this.scene.fog = new THREE.FogExp2(SCENE_THEMES.board.fog, SCENE_THEMES.board.density);
 
     var w = this.canvas.clientWidth || global.innerWidth;
     var h = this.canvas.clientHeight || global.innerHeight;
@@ -229,84 +250,14 @@
     this.scene.add(rimLight);
   };
 
-  Engine3D.prototype._buildArena = function () {
+  Engine3D.prototype._buildClouds = function () {
     var THREE = global.THREE;
-
-    // Layered sky-island underside rock
-    var underGeo = new THREE.ConeGeometry(13.5, 9, 10);
-    var underMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
-    var under = new THREE.Mesh(underGeo, underMat);
-    under.rotation.x = Math.PI;
-    under.position.set(0, -6.1, 0);
-    this.arenaGroup.add(under);
-
-    // Central Safe Hub
-    var hubGeo = new THREE.CylinderGeometry(HUB_RADIUS, HUB_RADIUS * 0.92, 1.6, 16);
-    var hubMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.2 });
-    var hub = new THREE.Mesh(hubGeo, hubMat);
-    hub.position.set(0, -0.8, 0);
-    hub.receiveShadow = true;
-    this.arenaGroup.add(hub);
-
-    var ringGeo = new THREE.TorusGeometry(HUB_RADIUS - 0.15, 0.16, 10, 32);
-    var ringMat = new THREE.MeshStandardMaterial({ color: 0xf5b82e, roughness: 0.25, metalness: 0.8 });
-    var ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.03;
-    this.arenaGroup.add(ring);
-
-    // 4 Answer Platforms
-    for (var i = 0; i < PLATFORM_CONFIG.length; i++) {
-      var cfg = PLATFORM_CONFIG[i];
-      var group = new THREE.Group();
-      group.position.set(cfg.x, 0, cfg.z);
-
-      var baseGeo = new THREE.BoxGeometry(PLATFORM_HALF * 2, 1.4, PLATFORM_HALF * 2);
-      var baseMat = new THREE.MeshStandardMaterial({ color: cfg.color, roughness: 0.38, metalness: 0.15 });
-      var baseMesh = new THREE.Mesh(baseGeo, baseMat);
-      baseMesh.position.y = -0.7;
-      baseMesh.receiveShadow = true;
-      baseMesh.castShadow = true;
-      group.add(baseMesh);
-
-      var trimGeo = new THREE.BoxGeometry(PLATFORM_HALF * 2 + 0.3, 0.22, PLATFORM_HALF * 2 + 0.3);
-      var trimMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.4 });
-      var trimMesh = new THREE.Mesh(trimGeo, trimMat);
-      trimMesh.position.y = -0.05;
-      group.add(trimMesh);
-
-      var labelSprite = createTextSprite(cfg.label, 'rgba(15,23,42,0.88)', '#ffffff', 58, 128, 128);
-      labelSprite.scale.set(2.4, 2.4, 1);
-      labelSprite.position.set(0, 3.2, 0);
-      group.add(labelSprite);
-
-      var bridgeGeo = new THREE.BoxGeometry(3.2, 0.5, 5.4);
-      var bridgeMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55 });
-      var bridge = new THREE.Mesh(bridgeGeo, bridgeMat);
-      bridge.position.set(cfg.x * 0.46, -0.32, cfg.z * 0.46);
-      bridge.lookAt(cfg.x, -0.32, cfg.z);
-      bridge.receiveShadow = true;
-      this.arenaGroup.add(bridge);
-
-      this.arenaGroup.add(group);
-      this.platforms.push({
-        id: cfg.id,
-        label: cfg.label,
-        x: cfg.x,
-        z: cfg.z,
-        group: group,
-        dropped: false,
-        dropVel: 0
-      });
-    }
-
-    // Decorative floating sky-crystals & clouds
     var cloudGeo = new THREE.SphereGeometry(2.4, 10, 8);
-    var cloudMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.22, roughness: 1 });
-    for (var c = 0; c < 14; c++) {
+    var cloudMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.2, roughness: 1 });
+    for (var c = 0; c < 12; c++) {
       var cloud = new THREE.Mesh(cloudGeo, cloudMat);
-      var angle = (c / 14) * Math.PI * 2;
-      var dist = 35 + (c % 3) * 8;
+      var angle = (c / 12) * Math.PI * 2;
+      var dist = 36 + (c % 3) * 8;
       cloud.position.set(Math.cos(angle) * dist, -5 + (c % 4) * 3.5, Math.sin(angle) * dist);
       cloud.scale.set(1.8 + (c % 2) * 0.8, 0.55, 1.2);
       this.scene.add(cloud);
@@ -314,19 +265,50 @@
     }
   };
 
-  Engine3D.prototype._buildBoardRing = function () {
+  /* ---- SCENE 1: BOARD ONLY (NO A/B/C/D PLATFORMS!) ---- */
+  Engine3D.prototype._buildBoardScene = function () {
     var THREE = global.THREE;
+    var root = this.scenes.board;
+
+    // Scenic center island + rotating Đổi Mới Golden Monument
+    var islandGeo = new THREE.CylinderGeometry(11, 8.5, 2.2, 24);
+    var islandMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 });
+    var island = new THREE.Mesh(islandGeo, islandMat);
+    island.position.set(0, -1.2, 0);
+    island.receiveShadow = true;
+    root.add(island);
+
+    var pedMat = new THREE.MeshStandardMaterial({ color: 0xf5b82e, roughness: 0.28, metalness: 0.75 });
+    var ped = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.4, 1.4, 16), pedMat);
+    ped.position.y = 0.6;
+    root.add(ped);
+
+    var monumentGroup = new THREE.Group();
+    monumentGroup.position.y = 3.2;
+    var starGem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.9, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 0.5, metalness: 0.85, roughness: 0.15 })
+    );
+    var halo = new THREE.Mesh(
+      new THREE.TorusGeometry(2.7, 0.14, 10, 32),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.4 })
+    );
+    monumentGroup.add(starGem, halo);
+    root.add(monumentGroup);
+    this.boardMonument = monumentGroup;
+
+    // 30-Tile Board Ring
+    var track = new THREE.Mesh(
+      new THREE.TorusGeometry(BOARD_RADIUS, 0.3, 8, 64),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.4 })
+    );
+    track.rotation.x = Math.PI / 2;
+    track.position.y = -0.35;
+    root.add(track);
+
     var dataTiles = (global.BR_QUESTIONS && Array.isArray(global.BR_QUESTIONS.boardTiles))
       ? global.BR_QUESTIONS.boardTiles
       : null;
-
-    var trackGeo = new THREE.TorusGeometry(BOARD_RADIUS, 0.28, 8, 64);
-    var trackMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.38 });
-    var track = new THREE.Mesh(trackGeo, trackMat);
-    track.rotation.x = Math.PI / 2;
-    track.position.y = -0.35;
-    this.boardGroup.add(track);
-
     var defaultTypes = ['quiz', 'item', 'boost', 'trap', 'trophy'];
 
     for (var i = 0; i < 30; i++) {
@@ -335,59 +317,217 @@
         ? dataTiles[i].type
         : defaultTypes[i % defaultTypes.length];
 
-      var tileGeo = new THREE.CylinderGeometry(1.75, 1.95, 0.72, 8);
-      var tileMat = new THREE.MeshStandardMaterial({
-        color: TILE_COLORS[type] || 0x3b82f6,
-        roughness: 0.35,
-        metalness: 0.18
-      });
-      var tileMesh = new THREE.Mesh(tileGeo, tileMat);
+      var tileMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.75, 1.95, 0.72, 8),
+        new THREE.MeshStandardMaterial({ color: TILE_COLORS[type] || 0x3b82f6, roughness: 0.35, metalness: 0.18 })
+      );
       tileMesh.position.set(pos.x, -0.35, pos.z);
       tileMesh.receiveShadow = true;
       tileMesh.castShadow = true;
-      this.boardGroup.add(tileMesh);
+      root.add(tileMesh);
 
       var ornament = createTileOrnament(type);
       ornament.position.set(pos.x, 1.05, pos.z);
-      this.boardGroup.add(ornament);
+      root.add(ornament);
       this.tileOrnaments.push({ mesh: ornament, baseY: 1.05, phase: i * 0.4 });
-
       this.boardTiles.push({ index: i, type: type, x: pos.x, z: pos.z, mesh: tileMesh });
     }
   };
 
-  Engine3D.prototype._buildRunnerTrack = function () {
+  /* ---- SCENE 2: MINI-GAME 1 (COLOSSEUM QUIZ PLATFORMS) ---- */
+  Engine3D.prototype._buildQuizScene = function () {
     var THREE = global.THREE;
+    var root = this.scenes.mg1_quiz;
+
+    // Sunset colosseum outer decorative ring
+    var colRing = new THREE.Mesh(
+      new THREE.TorusGeometry(19, 0.8, 10, 48),
+      new THREE.MeshStandardMaterial({ color: 0x7e22ce, emissive: 0x581c87, emissiveIntensity: 0.3 })
+    );
+    colRing.rotation.x = Math.PI / 2;
+    colRing.position.y = -1.8;
+    root.add(colRing);
+
+    var hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(HUB_RADIUS, HUB_RADIUS * 0.92, 1.6, 16),
+      new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.45, metalness: 0.2 })
+    );
+    hub.position.set(0, -0.8, 0);
+    hub.receiveShadow = true;
+    root.add(hub);
+
+    var ring = new THREE.Mesh(
+      new THREE.TorusGeometry(HUB_RADIUS - 0.15, 0.16, 10, 32),
+      new THREE.MeshStandardMaterial({ color: 0xf5b82e, roughness: 0.25, metalness: 0.8 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.03;
+    root.add(ring);
+
+    for (var i = 0; i < PLATFORM_CONFIG.length; i++) {
+      var cfg = PLATFORM_CONFIG[i];
+      var group = new THREE.Group();
+      group.position.set(cfg.x, 0, cfg.z);
+
+      var baseMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(PLATFORM_HALF * 2, 1.4, PLATFORM_HALF * 2),
+        new THREE.MeshStandardMaterial({ color: cfg.color, roughness: 0.38, metalness: 0.15 })
+      );
+      baseMesh.position.y = -0.7;
+      baseMesh.receiveShadow = true;
+      baseMesh.castShadow = true;
+      group.add(baseMesh);
+
+      var trimMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(PLATFORM_HALF * 2 + 0.3, 0.22, PLATFORM_HALF * 2 + 0.3),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.4 })
+      );
+      trimMesh.position.y = -0.05;
+      group.add(trimMesh);
+
+      var labelSprite = createTextSprite(cfg.label, 'rgba(15,23,42,0.88)', '#ffffff', 58, 128, 128);
+      labelSprite.scale.set(2.4, 2.4, 1);
+      labelSprite.position.set(0, 3.2, 0);
+      group.add(labelSprite);
+
+      var bridge = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 0.5, 5.4),
+        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55 })
+      );
+      bridge.position.set(cfg.x * 0.46, -0.32, cfg.z * 0.46);
+      bridge.lookAt(cfg.x, -0.32, cfg.z);
+      bridge.receiveShadow = true;
+      root.add(bridge);
+
+      root.add(group);
+      this.platforms.push({ id: cfg.id, label: cfg.label, x: cfg.x, z: cfg.z, group: group, dropped: false, dropVel: 0 });
+    }
+  };
+
+  /* ---- SCENE 3: MINI-GAME 2 (SCI-FI NEON SHOOTER ARENA) ---- */
+  Engine3D.prototype._buildShooterScene = function () {
+    var THREE = global.THREE;
+    var root = this.scenes.mg2_shooter;
+
+    var floor = new THREE.Mesh(
+      new THREE.BoxGeometry(SHOOTER_HALF * 2, 1.2, SHOOTER_HALF * 2),
+      new THREE.MeshStandardMaterial({ color: 0x13112b, roughness: 0.4, metalness: 0.35 })
+    );
+    floor.position.y = -0.6;
+    floor.receiveShadow = true;
+    root.add(floor);
+
+    var grid = new THREE.GridHelper(SHOOTER_HALF * 2, 14, 0x38bdf8, 0x312e81);
+    grid.position.y = 0.02;
+    root.add(grid);
+
+    // Neon border walls
+    var wallMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.5 });
+    var wallPos = [
+      { x: 0, z: -SHOOTER_HALF, w: SHOOTER_HALF * 2, d: 0.5 },
+      { x: 0, z: SHOOTER_HALF, w: SHOOTER_HALF * 2, d: 0.5 },
+      { x: -SHOOTER_HALF, z: 0, w: 0.5, d: SHOOTER_HALF * 2 },
+      { x: SHOOTER_HALF, z: 0, w: 0.5, d: SHOOTER_HALF * 2 }
+    ];
+    for (var w = 0; w < wallPos.length; w++) {
+      var wp = wallPos[w];
+      var wall = new THREE.Mesh(new THREE.BoxGeometry(wp.w, 1.2, wp.d), wallMat);
+      wall.position.set(wp.x, 0.6, wp.z);
+      root.add(wall);
+    }
+
+    // 4 Cover Crates
+    var crateMat = new THREE.MeshStandardMaterial({ color: 0x7c3aed, emissive: 0x4c1d95, emissiveIntensity: 0.3 });
+    var crateCoords = [[-6, -6], [6, -6], [-6, 6], [6, 6]];
+    for (var c = 0; c < crateCoords.length; c++) {
+      var crate = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 2.2), crateMat);
+      crate.position.set(crateCoords[c][0], 0.7, crateCoords[c][1]);
+      crate.castShadow = true;
+      root.add(crate);
+      this.shooterCrates.push({ x: crateCoords[c][0], z: crateCoords[c][1] });
+    }
+  };
+
+  /* ---- SCENE 4: MINI-GAME 3 (4-LANE SUBWAY SURFERS RUNNER) ---- */
+  Engine3D.prototype._buildRunnerScene = function () {
+    var THREE = global.THREE;
+    var root = this.scenes.mg3_runner;
     var trackLen = 140;
 
-    // 4 parallel colored lanes
     for (var l = 0; l < 4; l++) {
-      var laneGeo = new THREE.BoxGeometry(3.0, 0.6, trackLen);
-      var laneMat = new THREE.MeshStandardMaterial({
-        color: LANE_COLORS[l],
-        roughness: 0.45,
-        metalness: 0.12
-      });
-      var laneMesh = new THREE.Mesh(laneGeo, laneMat);
+      var laneMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(3.0, 0.6, trackLen),
+        new THREE.MeshStandardMaterial({ color: LANE_COLORS[l], roughness: 0.45, metalness: 0.12 })
+      );
       laneMesh.position.set(LANE_X[l], -0.3, -45);
       laneMesh.receiveShadow = true;
-      this.runnerGroup.add(laneMesh);
+      root.add(laneMesh);
 
       var label = createTextSprite(LANE_LABELS[l], 'rgba(15,23,42,0.85)', '#ffffff', 44, 96, 96);
       label.scale.set(1.6, 1.6, 1);
       label.position.set(LANE_X[l], 0.9, -4);
-      this.runnerGroup.add(label);
+      root.add(label);
     }
 
-    // Scrolling lane stripe markers for speed sensation
     var stripeGeo = new THREE.BoxGeometry(12.8, 0.05, 0.6);
     var stripeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 });
     for (var s = 0; s < 14; s++) {
       var stripe = new THREE.Mesh(stripeGeo, stripeMat);
       stripe.position.set(0, 0.03, 10 - s * 10);
-      this.runnerGroup.add(stripe);
+      root.add(stripe);
       this.runnerStripes.push(stripe);
     }
+
+    // Side city/skyline pillars for speed & depth
+    var bldgMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.6 });
+    for (var b = 0; b < 10; b++) {
+      var h = 5 + (b % 4) * 3;
+      var leftB = new THREE.Mesh(new THREE.BoxGeometry(3.5, h, 4.5), bldgMat);
+      leftB.position.set(-10.5, h / 2 - 1, 5 - b * 12);
+      var rightB = new THREE.Mesh(new THREE.BoxGeometry(3.5, h, 4.5), bldgMat);
+      rightB.position.set(10.5, h / 2 - 1, 5 - b * 12);
+      root.add(leftB, rightB);
+    }
+  };
+
+  /* ---- SCENE 5: MINI-GAME 4 (TREASURE ISLAND STARS & BOMBS) ---- */
+  Engine3D.prototype._buildStarsScene = function () {
+    var THREE = global.THREE;
+    var root = this.scenes.mg4_stars;
+
+    var island = new THREE.Mesh(
+      new THREE.CylinderGeometry(ISLAND_RADIUS, ISLAND_RADIUS * 0.88, 1.8, 28),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.75 })
+    );
+    island.position.y = -0.9;
+    island.receiveShadow = true;
+    root.add(island);
+
+    var innerGrass = new THREE.Mesh(
+      new THREE.CylinderGeometry(ISLAND_RADIUS * 0.72, ISLAND_RADIUS * 0.72, 0.15, 24),
+      new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.7 })
+    );
+    innerGrass.position.y = 0.02;
+    innerGrass.receiveShadow = true;
+    root.add(innerGrass);
+  };
+
+  Engine3D.prototype.loadScene = function (name) {
+    if (!this.scenes[name]) return;
+    this.activeScene = name;
+
+    var keys = Object.keys(this.scenes);
+    for (var i = 0; i < keys.length; i++) {
+      this.scenes[keys[i]].visible = (keys[i] === name);
+    }
+
+    var theme = SCENE_THEMES[name] || SCENE_THEMES.board;
+    this.scene.background.setHex(theme.bg);
+    this.scene.fog.color.setHex(theme.fog);
+    this.scene.fog.density = theme.density;
+
+    this._clearDynamicEntities();
+    this.resetPlatforms();
   };
 
   Engine3D.prototype._bindResize = function () {
@@ -409,41 +549,40 @@
     else this.targetFps = 'auto';
   };
 
-  Engine3D.prototype.setCameraMode = function (mode) {
-    this.cameraMode = mode;
-  };
-
   Engine3D.prototype._createPlayerMesh = function (name, colorHex, isLocal) {
     var THREE = global.THREE;
     var group = new THREE.Group();
 
-    // Glossy torso
-    var torsoMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.3, metalness: 0.15 });
-    var torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.72, 12), torsoMat);
+    var torso = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.38, 0.72, 12),
+      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.3, metalness: 0.15 })
+    );
     torso.position.y = 0.62;
     torso.castShadow = true;
     group.add(torso);
 
-    // Belt
-    var beltMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.5 });
-    var belt = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.12, 12), beltMat);
+    var belt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.37, 0.37, 0.12, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.5 })
+    );
     belt.position.y = 0.4;
     group.add(belt);
 
-    // Head
-    var headMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.38 });
-    var head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), headMat);
+    var head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.34, 14, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.38 })
+    );
     head.position.y = 1.24;
     head.castShadow = true;
     group.add(head);
 
-    // Glowing Visor (shows facing direction +Z)
-    var visorMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.6 });
-    var visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.2), visorMat);
+    var visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.14, 0.2),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.6 })
+    );
     visor.position.set(0, 1.26, 0.26);
     group.add(visor);
 
-    // Arms & Legs for running animation
     var limbMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.4 });
     var leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.45, 0.16), limbMat);
     leftArm.position.set(-0.44, 0.68, 0);
@@ -455,9 +594,10 @@
     rightLeg.position.set(0.16, 0.17, 0);
     group.add(leftArm, rightArm, leftLeg, rightLeg);
 
-    // Blaster (visible only during Shooter minigame)
-    var blasterMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, emissiveIntensity: 0.5 });
-    var blaster = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.55), blasterMat);
+    var blaster = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.16, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, emissiveIntensity: 0.5 })
+    );
     blaster.position.set(0.46, 0.66, 0.32);
     blaster.visible = false;
     group.add(blaster);
@@ -500,7 +640,6 @@
 
   Engine3D.prototype.spawnBoardPlayers = function (localName, remotePlayers) {
     this._clearPlayers();
-    this.resetPlatforms();
     this._clearDynamicEntities();
 
     var totalSlots = 35;
@@ -557,7 +696,7 @@
       isLocal: Boolean(opts.isLocal),
       isBot: Boolean(opts.isBot),
       isRemote: Boolean(opts.isRemote),
-      alive: true, // Always true! Zero elimination
+      alive: true,
       trophies: 0,
       score: 0,
       tile: 0,
@@ -585,8 +724,6 @@
       hopStartZ: pos.z,
       botThinkTimer: Math.random() * 0.5,
       botChosenPlatform: -1,
-      botTargetX: 0,
-      botTargetZ: 0,
       mesh: visual.group,
       crown: visual.crown,
       blaster: visual.blaster,
@@ -610,26 +747,18 @@
 
   Engine3D.prototype._clearDynamicEntities = function () {
     var i;
-    for (i = 0; i < this.stars.length; i++) this.scene.remove(this.stars[i].mesh);
+    for (i = 0; i < this.stars.length; i++) this.scenes.mg4_stars.remove(this.stars[i].mesh);
     this.stars = [];
-    for (i = 0; i < this.bombs.length; i++) this.scene.remove(this.bombs[i].group);
+    for (i = 0; i < this.bombs.length; i++) this.scenes.mg4_stars.remove(this.bombs[i].group);
     this.bombs = [];
-    for (i = 0; i < this.targets.length; i++) this.scene.remove(this.targets[i].mesh);
+    for (i = 0; i < this.targets.length; i++) this.scenes.mg2_shooter.remove(this.targets[i].mesh);
     this.targets = [];
-    for (i = 0; i < this.bolts.length; i++) this.scene.remove(this.bolts[i].mesh);
+    for (i = 0; i < this.bolts.length; i++) this.scenes.mg2_shooter.remove(this.bolts[i].mesh);
     this.bolts = [];
-    for (i = 0; i < this.runnerObstacles.length; i++) this.runnerGroup.remove(this.runnerObstacles[i].mesh);
+    for (i = 0; i < this.runnerObstacles.length; i++) this.scenes.mg3_runner.remove(this.runnerObstacles[i].mesh);
     this.runnerObstacles = [];
-    for (i = 0; i < this.runnerGates.length; i++) this.runnerGroup.remove(this.runnerGates[i].group);
+    for (i = 0; i < this.runnerGates.length; i++) this.scenes.mg3_runner.remove(this.runnerGates[i].group);
     this.runnerGates = [];
-  };
-
-  Engine3D.prototype.setRunnerMode = function (active) {
-    this.runnerActive = Boolean(active);
-    this.runnerGroup.visible = this.runnerActive;
-    this.arenaGroup.visible = !this.runnerActive;
-    this.boardGroup.visible = !this.runnerActive;
-    this.setCameraMode(this.runnerActive ? 'runner' : 'minigame');
   };
 
   Engine3D.prototype.movePlayerToTile = function (player, tileIndex) {
@@ -648,10 +777,7 @@
 
   Engine3D.prototype.enterBoardPhase = function () {
     this.roundState = 'board';
-    this.setRunnerMode(false);
-    this.setCameraMode('board');
-    this.resetPlatforms();
-    this._clearDynamicEntities();
+    this.loadScene('board');
 
     for (var i = 0; i < this.players.length; i++) {
       var p = this.players[i];
@@ -667,11 +793,12 @@
     }
   };
 
-  Engine3D.prototype._placePlayersInArena = function () {
+  Engine3D.prototype._placePlayersInArena = function (spreadRadius) {
+    var r = spreadRadius || 3.5;
     for (var i = 0; i < this.players.length; i++) {
       var p = this.players[i];
       var angle = (i / 35) * Math.PI * 2;
-      var rad = p.isLocal ? 0.5 : (1.5 + (i % 4) * 0.75);
+      var rad = p.isLocal ? 0.5 : (1.4 + (i % 4) * (r / 4));
       p.x = Math.cos(angle) * rad;
       p.z = Math.sin(angle) * rad;
       p.y = 0;
@@ -687,11 +814,8 @@
   Engine3D.prototype.enterQuizMinigame = function (correctIndex) {
     this.roundState = 'quiz';
     this.currentCorrectIndex = correctIndex;
-    this.setRunnerMode(false);
-    this.setCameraMode('minigame');
-    this.resetPlatforms();
-    this._clearDynamicEntities();
-    this._placePlayersInArena();
+    this.loadScene('mg1_quiz');
+    this._placePlayersInArena(3.0);
 
     for (var i = 0; i < this.players.length; i++) {
       var p = this.players[i];
@@ -713,11 +837,8 @@
 
   Engine3D.prototype.enterShooterMinigame = function () {
     this.roundState = 'shooter';
-    this.setRunnerMode(false);
-    this.setCameraMode('minigame');
-    this.resetPlatforms();
-    this._clearDynamicEntities();
-    this._placePlayersInArena();
+    this.loadScene('mg2_shooter');
+    this._placePlayersInArena(8.0);
 
     for (var i = 0; i < this.players.length; i++) {
       this.players[i].blaster.visible = true;
@@ -737,23 +858,17 @@
         roughness: 0.2
       });
       var mesh = new THREE.Mesh(new THREE.OctahedronGeometry(isGold ? 0.6 : 0.48, 0), mat);
-      var pos = this._randomArenaPoint();
-      mesh.position.set(pos.x, 1.1, pos.z);
-      this.scene.add(mesh);
-      this.targets.push({
-        mesh: mesh,
-        x: pos.x,
-        z: pos.z,
-        points: isGold ? 120 : 50,
-        phase: Math.random() * Math.PI * 2
-      });
+      var x = (Math.random() - 0.5) * (SHOOTER_HALF * 1.7);
+      var z = (Math.random() - 0.5) * (SHOOTER_HALF * 1.7);
+      mesh.position.set(x, 1.1, z);
+      this.scenes.mg2_shooter.add(mesh);
+      this.targets.push({ mesh: mesh, x: x, z: z, points: isGold ? 120 : 50, phase: Math.random() * Math.PI * 2 });
     }
   };
 
   Engine3D.prototype.enterRunnerMinigame = function () {
     this.roundState = 'runner';
-    this._clearDynamicEntities();
-    this.setRunnerMode(true);
+    this.loadScene('mg3_runner');
 
     for (var i = 0; i < this.players.length; i++) {
       var p = this.players[i];
@@ -765,7 +880,7 @@
       p.y = 0;
       p.vy = 0;
       p.grounded = true;
-      p.mesh.rotation.y = Math.PI; // Face forward (-Z)
+      p.mesh.rotation.y = Math.PI;
       p.mesh.position.set(p.x, 0, p.z);
     }
   };
@@ -776,7 +891,7 @@
     var mat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.4 });
     var mesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.1, 0.9), mat);
     mesh.position.set(LANE_X[lane], 0.55, -85);
-    this.runnerGroup.add(mesh);
+    this.scenes.mg3_runner.add(mesh);
     this.runnerObstacles.push({ mesh: mesh, lane: lane, z: -85, hit: false });
   };
 
@@ -803,10 +918,9 @@
       group.add(spr);
     }
 
-    this.runnerGroup.add(group);
+    this.scenes.mg3_runner.add(group);
     this.runnerGates.push({ group: group, z: -95, correctIndex: correctIndex, resolved: false });
 
-    // Bots pick a lane for the gate
     for (var i = 0; i < this.players.length; i++) {
       var p = this.players[i];
       if (p.isBot) {
@@ -817,11 +931,8 @@
 
   Engine3D.prototype.enterStarRushMinigame = function () {
     this.roundState = 'starrush';
-    this.setRunnerMode(false);
-    this.setCameraMode('minigame');
-    this.resetPlatforms();
-    this._clearDynamicEntities();
-    this._placePlayersInArena();
+    this.loadScene('mg4_stars');
+    this._placePlayersInArena(7.0);
 
     for (var i = 0; i < this.players.length; i++) {
       this.players[i].blaster.visible = false;
@@ -841,16 +952,13 @@
         roughness: 0.2
       });
       var mesh = new THREE.Mesh(new THREE.OctahedronGeometry(isRainbow ? 0.58 : 0.44, 0), mat);
-      var pos = this._randomArenaPoint();
-      mesh.position.set(pos.x, 0.85, pos.z);
-      this.scene.add(mesh);
-      this.stars.push({
-        mesh: mesh,
-        x: pos.x,
-        z: pos.z,
-        points: isRainbow ? 150 : 60,
-        phase: Math.random() * Math.PI * 2
-      });
+      var a = Math.random() * Math.PI * 2;
+      var r = Math.random() * (ISLAND_RADIUS - 2.2);
+      var x = Math.cos(a) * r;
+      var z = Math.sin(a) * r;
+      mesh.position.set(x, 0.85, z);
+      this.scenes.mg4_stars.add(mesh);
+      this.stars.push({ mesh: mesh, x: x, z: z, points: isRainbow ? 150 : 60, phase: Math.random() * Math.PI * 2 });
     }
   };
 
@@ -863,9 +971,12 @@
     var sphereMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0xdc2626, emissiveIntensity: 0.5 });
 
     for (var i = 0; i < (count || 4); i++) {
-      var pos = this._randomArenaPoint();
+      var a = Math.random() * Math.PI * 2;
+      var r = Math.random() * (ISLAND_RADIUS - 2.5);
+      var x = Math.cos(a) * r;
+      var z = Math.sin(a) * r;
       var group = new THREE.Group();
-      group.position.set(pos.x, 0.08, pos.z);
+      group.position.set(x, 0.08, z);
 
       var ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = -Math.PI / 2;
@@ -875,22 +986,9 @@
       sphere.position.y = 12;
 
       group.add(ring, fill, sphere);
-      this.scene.add(group);
-      this.bombs.push({ group: group, sphere: sphere, x: pos.x, z: pos.z, fuse: 2.1 });
+      this.scenes.mg4_stars.add(group);
+      this.bombs.push({ group: group, sphere: sphere, x: x, z: z, fuse: 2.1 });
     }
-  };
-
-  Engine3D.prototype._randomArenaPoint = function () {
-    if (Math.random() < 0.35) {
-      var a = Math.random() * Math.PI * 2;
-      var r = Math.random() * (HUB_RADIUS - 1.2);
-      return { x: Math.cos(a) * r, z: Math.sin(a) * r };
-    }
-    var plat = PLATFORM_CONFIG[Math.floor(Math.random() * PLATFORM_CONFIG.length)];
-    return {
-      x: plat.x + (Math.random() - 0.5) * (PLATFORM_HALF * 1.5),
-      z: plat.z + (Math.random() - 0.5) * (PLATFORM_HALF * 1.5)
-    };
   };
 
   Engine3D.prototype.resetPlatforms = function () {
@@ -907,7 +1005,7 @@
     if (key in this.input) {
       var wasPressed = this.input[key];
       this.input[key] = Boolean(pressed);
-      if (pressed && !wasPressed && this.roundState === 'runner' && this.localPlayer) {
+      if (pressed && !wasPressed && this.activeScene === 'mg3_runner' && this.localPlayer) {
         if (key === 'left') this.localPlayer.lane = Math.max(0, this.localPlayer.lane - 1);
         if (key === 'right') this.localPlayer.lane = Math.min(3, this.localPlayer.lane + 1);
       }
@@ -919,7 +1017,7 @@
 
   Engine3D.prototype.steerToPlatform = function (platformIndex) {
     if (platformIndex < 0 || platformIndex > 3) return;
-    if (this.roundState === 'runner' && this.localPlayer) {
+    if (this.activeScene === 'mg3_runner' && this.localPlayer) {
       this.localPlayer.lane = platformIndex;
       return;
     }
@@ -928,7 +1026,7 @@
 
   Engine3D.prototype.triggerJump = function () {
     var p = this.localPlayer;
-    if (!p || !p.grounded || this.roundState === 'board') return false;
+    if (!p || !p.grounded || this.activeScene === 'board') return false;
     p.vy = JUMP_VELOCITY;
     p.grounded = false;
     this._spawnParticles(p.x, p.y + 0.1, p.z, 0xffffff, 6);
@@ -937,7 +1035,7 @@
 
   Engine3D.prototype.triggerDash = function () {
     var p = this.localPlayer;
-    if (!p || p.dashCooldown > 0 || this.roundState === 'board' || this.roundState === 'runner') return false;
+    if (!p || p.dashCooldown > 0 || this.activeScene === 'board' || this.activeScene === 'mg3_runner') return false;
     p.dashTimer = 0.2;
     p.dashCooldown = 1.4;
     this._spawnParticles(p.x, p.y + 0.5, p.z, 0x38bdf8, 10);
@@ -946,7 +1044,7 @@
 
   Engine3D.prototype.triggerBump = function () {
     var p = this.localPlayer;
-    if (!p || p.bumpCooldown > 0 || this.roundState === 'board' || this.roundState === 'runner') return false;
+    if (!p || p.bumpCooldown > 0 || this.activeScene === 'board' || this.activeScene === 'mg3_runner') return false;
     p.bumpCooldown = 1.25;
     this._spawnParticles(p.x, p.y + 0.6, p.z, 0xfacc15, 10);
     var radius = 2.7;
@@ -969,7 +1067,7 @@
 
   Engine3D.prototype.triggerShoot = function (shooter) {
     var p = shooter || this.localPlayer;
-    if (!p || p.shootCooldown > 0 || this.roundState !== 'shooter') return false;
+    if (!p || p.shootCooldown > 0 || this.activeScene !== 'mg2_shooter') return false;
     p.shootCooldown = 0.28;
 
     var THREE = global.THREE;
@@ -979,20 +1077,14 @@
     dx /= mag;
     dz /= mag;
 
-    var boltMat = new THREE.MeshBasicMaterial({ color: p.isLocal ? 0x38bdf8 : 0xf43f5e });
-    var bolt = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), boltMat);
+    var bolt = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 8, 8),
+      new THREE.MeshBasicMaterial({ color: p.isLocal ? 0x38bdf8 : 0xf43f5e })
+    );
     bolt.position.set(p.x + dx * 0.6, 0.85, p.z + dz * 0.6);
-    this.scene.add(bolt);
+    this.scenes.mg2_shooter.add(bolt);
 
-    this.bolts.push({
-      mesh: bolt,
-      owner: p,
-      x: bolt.position.x,
-      z: bolt.position.z,
-      vx: dx * 28,
-      vz: dz * 28,
-      life: 1.4
-    });
+    this.bolts.push({ mesh: bolt, owner: p, x: bolt.position.x, z: bolt.position.z, vx: dx * 28, vz: dz * 28, life: 1.4 });
     return true;
   };
 
@@ -1036,6 +1128,13 @@
   };
 
   Engine3D.prototype._isOnGroundAt = function (x, z) {
+    if (this.activeScene === 'mg2_shooter') {
+      return Math.abs(x) <= SHOOTER_HALF && Math.abs(z) <= SHOOTER_HALF;
+    }
+    if (this.activeScene === 'mg4_stars') {
+      return x * x + z * z <= ISLAND_RADIUS * ISLAND_RADIUS;
+    }
+    // mg1_quiz
     if (x * x + z * z <= HUB_RADIUS * HUB_RADIUS) return true;
     for (var i = 0; i < this.platforms.length; i++) {
       var p = this.platforms[i];
@@ -1054,7 +1153,19 @@
     return false;
   };
 
-  Engine3D.prototype._updatePlatforms = function (dt) {
+  Engine3D.prototype._updateBoardScene = function (dt, nowSec) {
+    if (this.boardMonument) {
+      this.boardMonument.rotation.y += 1.1 * dt;
+      this.boardMonument.position.y = 3.2 + Math.sin(nowSec * 2) * 0.25;
+    }
+    for (var t = 0; t < this.tileOrnaments.length; t++) {
+      var orn = this.tileOrnaments[t];
+      orn.mesh.rotation.y += 1.5 * dt;
+      orn.mesh.position.y = orn.baseY + Math.sin(nowSec * 2.5 + orn.phase) * 0.14;
+    }
+  };
+
+  Engine3D.prototype._updateQuizScene = function (dt) {
     if (this.roundState !== 'reveal') return;
     this.revealTimer += dt;
     for (var i = 0; i < this.platforms.length; i++) {
@@ -1073,9 +1184,7 @@
     }
   };
 
-  Engine3D.prototype._updateShooter = function (dt, nowSec) {
-    if (this.roundState !== 'shooter') return;
-
+  Engine3D.prototype._updateShooterScene = function (dt, nowSec) {
     for (var t = 0; t < this.targets.length; t++) {
       var orb = this.targets[t];
       orb.mesh.rotation.y += 2.4 * dt;
@@ -1100,9 +1209,8 @@
           if (b.owner.isLocal && typeof this.callbacks.onStarCollected === 'function') {
             this.callbacks.onStarCollected(b.owner);
           }
-          var np = this._randomArenaPoint();
-          tg.x = np.x;
-          tg.z = np.z;
+          tg.x = (Math.random() - 0.5) * (SHOOTER_HALF * 1.7);
+          tg.z = (Math.random() - 0.5) * (SHOOTER_HALF * 1.7);
           tg.mesh.position.set(tg.x, 1.1, tg.z);
           hit = true;
           break;
@@ -1127,14 +1235,13 @@
       }
 
       if (hit || b.life <= 0) {
-        this.scene.remove(b.mesh);
+        this.scenes.mg2_shooter.remove(b.mesh);
         this.bolts.splice(i, 1);
       }
     }
   };
 
-  Engine3D.prototype._updateRunner = function (dt) {
-    if (this.roundState !== 'runner') return;
+  Engine3D.prototype._updateRunnerScene = function (dt) {
     var speed = this.runnerSpeed;
 
     for (var s = 0; s < this.runnerStripes.length; s++) {
@@ -1158,7 +1265,7 @@
         }
       }
       if (ob.z > 18) {
-        this.runnerGroup.remove(ob.mesh);
+        this.scenes.mg3_runner.remove(ob.mesh);
         this.runnerObstacles.splice(o, 1);
       }
     }
@@ -1188,34 +1295,33 @@
         }
       }
       if (gt.z > 20) {
-        this.runnerGroup.remove(gt.group);
+        this.scenes.mg3_runner.remove(gt.group);
         this.runnerGates.splice(g, 1);
       }
     }
   };
 
-  Engine3D.prototype._updateStarsAndBombs = function (dt, nowSec) {
-    if (this.roundState === 'starrush') {
-      for (var i = 0; i < this.stars.length; i++) {
-        var st = this.stars[i];
-        st.mesh.rotation.y += 2.8 * dt;
-        st.mesh.position.y = 0.85 + Math.sin(nowSec * 3.5 + st.phase) * 0.2;
-        for (var pIdx = 0; pIdx < this.players.length; pIdx++) {
-          var p = this.players[pIdx];
-          var dx = p.x - st.x;
-          var dz = p.z - st.z;
-          if (dx * dx + dz * dz < 1.75) {
-            p.score += st.points;
-            this._spawnParticles(st.x, 1.0, st.z, 0xfacc15, 8);
-            if (p.isLocal && typeof this.callbacks.onStarCollected === 'function') {
-              this.callbacks.onStarCollected(p);
-            }
-            var nextPos = this._randomArenaPoint();
-            st.x = nextPos.x;
-            st.z = nextPos.z;
-            st.mesh.position.set(st.x, 0.85, st.z);
-            break;
+  Engine3D.prototype._updateStarsScene = function (dt, nowSec) {
+    for (var i = 0; i < this.stars.length; i++) {
+      var st = this.stars[i];
+      st.mesh.rotation.y += 2.8 * dt;
+      st.mesh.position.y = 0.85 + Math.sin(nowSec * 3.5 + st.phase) * 0.2;
+      for (var pIdx = 0; pIdx < this.players.length; pIdx++) {
+        var p = this.players[pIdx];
+        var dx = p.x - st.x;
+        var dz = p.z - st.z;
+        if (dx * dx + dz * dz < 1.75) {
+          p.score += st.points;
+          this._spawnParticles(st.x, 1.0, st.z, 0xfacc15, 8);
+          if (p.isLocal && typeof this.callbacks.onStarCollected === 'function') {
+            this.callbacks.onStarCollected(p);
           }
+          var a = Math.random() * Math.PI * 2;
+          var r = Math.random() * (ISLAND_RADIUS - 2.2);
+          st.x = Math.cos(a) * r;
+          st.z = Math.sin(a) * r;
+          st.mesh.position.set(st.x, 0.85, st.z);
+          break;
         }
       }
     }
@@ -1245,7 +1351,7 @@
             }
           }
         }
-        this.scene.remove(b.group);
+        this.scenes.mg4_stars.remove(b.group);
         this.bombs.splice(bIdx, 1);
       }
     }
@@ -1278,7 +1384,7 @@
       if (p.bumpCooldown > 0) p.bumpCooldown = Math.max(0, p.bumpCooldown - dt);
       if (p.shootCooldown > 0) p.shootCooldown = Math.max(0, p.shootCooldown - dt);
 
-      if (this.roundState === 'board') {
+      if (this.activeScene === 'board') {
         if (p.hopProgress < 1) {
           p.hopProgress = Math.min(1, p.hopProgress + dt * 2.4);
           p.x = p.hopStartX + (p.hopTargetX - p.hopStartX) * p.hopProgress;
@@ -1292,7 +1398,7 @@
         continue;
       }
 
-      if (this.roundState === 'runner') {
+      if (this.activeScene === 'mg3_runner') {
         var targetX = LANE_X[p.lane];
         p.x += (targetX - p.x) * Math.min(1, dt * 14);
         if (!p.grounded || p.vy > 0) {
@@ -1305,12 +1411,11 @@
         continue;
       }
 
-      // Arena movement (quiz, shooter, starrush)
       var moveX = 0;
       var moveZ = 0;
 
       if (p.isLocal && p.stunTimer <= 0) {
-        if (this.input.autoTargetPlatform !== null) {
+        if (this.input.autoTargetPlatform !== null && this.activeScene === 'mg1_quiz') {
           var tp = PLATFORM_CONFIG[this.input.autoTargetPlatform];
           var tdx = tp.x - p.x;
           var tdz = tp.z - p.z;
@@ -1325,13 +1430,13 @@
         }
       } else if (p.isBot && p.stunTimer <= 0) {
         p.botThinkTimer -= dt;
-        if (this.roundState === 'quiz' && p.botChosenPlatform >= 0 && p.botThinkTimer <= 0) {
+        if (this.activeScene === 'mg1_quiz' && p.botChosenPlatform >= 0 && p.botThinkTimer <= 0) {
           var bp = PLATFORM_CONFIG[p.botChosenPlatform];
           var bdx = bp.x + ((i % 5) - 2) * 1.1 - p.x;
           var bdz = bp.z + ((Math.floor(i / 5) % 5) - 2) * 1.1 - p.z;
           var bd = Math.sqrt(bdx * bdx + bdz * bdz);
           if (bd > 1.0) { moveX = bdx / bd; moveZ = bdz / bd; }
-        } else if (this.roundState === 'shooter' && this.targets.length > 0) {
+        } else if (this.activeScene === 'mg2_shooter' && this.targets.length > 0) {
           var tgt = this.targets[i % this.targets.length];
           var odx = tgt.x - p.x;
           var odz = tgt.z - p.z;
@@ -1342,7 +1447,7 @@
             p.facingZ = odz / (od || 1);
             this.triggerShoot(p);
           }
-        } else if (this.roundState === 'starrush' && this.stars.length > 0) {
+        } else if (this.activeScene === 'mg4_stars' && this.stars.length > 0) {
           var star = this.stars[i % this.stars.length];
           var sdx = star.x - p.x;
           var sdz = star.z - p.z;
@@ -1377,7 +1482,6 @@
         p.y += p.vy * dt;
       }
 
-      // Non-elimination: falling off respawns cleanly on center hub!
       if (p.y < VOID_Y) {
         p.x = (Math.random() - 0.5) * 3;
         p.z = (Math.random() - 0.5) * 3;
@@ -1419,7 +1523,7 @@
     var lookY = 0;
     var lookZ = 2;
 
-    if (this.cameraMode === 'runner') {
+    if (this.activeScene === 'mg3_runner') {
       var lp = this.localPlayer;
       var rx = lp ? lp.x * 0.45 : 0;
       desiredX = rx;
@@ -1428,7 +1532,7 @@
       lookX = rx * 0.6;
       lookY = 1.2;
       lookZ = -18;
-    } else if (this.cameraMode === 'minigame') {
+    } else if (this.activeScene !== 'board') {
       var target = this.localPlayer;
       var tx = target ? target.x * 0.6 : 0;
       var tz = target ? target.z * 0.6 : 0;
@@ -1468,16 +1572,13 @@
       self.lastTime = now;
       var nowSec = now / 1000;
 
-      for (var t = 0; t < self.tileOrnaments.length; t++) {
-        var orn = self.tileOrnaments[t];
-        orn.mesh.rotation.y += 1.5 * dt;
-        orn.mesh.position.y = orn.baseY + Math.sin(nowSec * 2.5 + orn.phase) * 0.14;
-      }
+      // Only update the currently active scene!
+      if (self.activeScene === 'board') self._updateBoardScene(dt, nowSec);
+      else if (self.activeScene === 'mg1_quiz') self._updateQuizScene(dt);
+      else if (self.activeScene === 'mg2_shooter') self._updateShooterScene(dt, nowSec);
+      else if (self.activeScene === 'mg3_runner') self._updateRunnerScene(dt);
+      else if (self.activeScene === 'mg4_stars') self._updateStarsScene(dt, nowSec);
 
-      self._updatePlatforms(dt);
-      self._updateShooter(dt, nowSec);
-      self._updateRunner(dt);
-      self._updateStarsAndBombs(dt, nowSec);
       self._updatePlayers(dt, nowSec);
       self._updateParticles(dt);
       self._updateCamera(dt);
